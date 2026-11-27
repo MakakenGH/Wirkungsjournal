@@ -35,6 +35,22 @@
   const listeners = [];
   let dbPromise = null;
   let mirrorQueue = Promise.resolve();
+  let backupDirHandle = null;
+  let backupParentName = "";
+  let backupTimer = null;
+  let pendingBackup = null;
+
+  const IMMEDIATE_BACKUP_REASONS = new Set([
+    "manual",
+    "import",
+    "restore",
+    "reset",
+    "archive",
+    "delete",
+    "pre-import",
+    "pre-restore",
+    "pre-reset",
+  ]);
 
   function nowIso() {
     return new Date().toISOString();
@@ -371,9 +387,10 @@
     }
 
     const result = saveLocal(json);
-    // Even when localStorage fails, the mirror and (later) the external
-    // backup still receive the current state.
+    // Even when localStorage fails, the mirror and the external backup
+    // still receive the current state.
     queueMirror(json, reason);
+    scheduleBackup(state, reason);
     return result;
   }
 
@@ -427,11 +444,479 @@
       status.persistent = { supported: false, granted: false };
     }
     await updateQuota();
+    await refreshBackupStatus();
     emitStatus();
   }
 
   function updateStatusMeta() {
     status.updatedAt = nowIso();
+  }
+
+  async function checksum(text) {
+    if (window.crypto && window.crypto.subtle && window.TextEncoder) {
+      const digest = await window.crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(text)
+      );
+      return (
+        "sha256-" +
+        Array.from(new Uint8Array(digest))
+          .map((byte) => byte.toString(16).padStart(2, "0"))
+          .join("")
+      );
+    }
+    let hash = 2166136261;
+    for (let index = 0; index < text.length; index += 1) {
+      hash ^= text.charCodeAt(index);
+      hash = Math.imul(hash, 16777619);
+    }
+    return "fnv1a-" + (hash >>> 0).toString(16);
+  }
+
+  function countState(state) {
+    const entries = Array.isArray(state.entries) ? state.entries : [];
+    return {
+      entries: entries.length,
+      events: Array.isArray(state.events) ? state.events.length : 0,
+      archives:
+        state.archives && typeof state.archives === "object"
+          ? Object.keys(state.archives).length
+          : 0,
+      absences:
+        state.absences && typeof state.absences === "object"
+          ? Object.keys(state.absences).length
+          : 0,
+      totalHours:
+        Math.round(
+          entries.reduce((sum, entry) => sum + (Number(entry.hours) || 0), 0) * 100
+        ) / 100,
+    };
+  }
+
+  async function buildBackupPayload(state, reason) {
+    const raw = JSON.stringify(state);
+    const meta = {
+      format: "wirkungsjournal-backup",
+      formatVersion: 1,
+      schemaVersion: 2,
+      appVersion: config.appVersion,
+      exportedAt: nowIso(),
+      reason: reason || "manual",
+      checksum: await checksum(raw),
+      counts: countState(state),
+    };
+    return {
+      raw: JSON.stringify({ ...state, __meta: meta }),
+      meta,
+    };
+  }
+
+  function directoryPicker() {
+    if (typeof config.directoryPicker === "function") return config.directoryPicker;
+    if (typeof window.showDirectoryPicker === "function") {
+      return () =>
+        window.showDirectoryPicker({
+          id: "wirkungsjournal-backup",
+          mode: "readwrite",
+          startIn: "documents",
+        });
+    }
+    return null;
+  }
+
+  async function queryBackupPermission(handle) {
+    if (!handle || typeof handle.queryPermission !== "function") return "granted";
+    try {
+      return await handle.queryPermission({ mode: "readwrite" });
+    } catch (error) {
+      return "denied";
+    }
+  }
+
+  async function refreshBackupStatus() {
+    if (!backupDirHandle) {
+      try {
+        const saved = await idbGet("handles", "backupDir");
+        if (saved && saved.handle) {
+          backupDirHandle = saved.handle;
+          backupParentName = saved.parentName || "";
+          status.backup = {
+            ...status.backup,
+            configured: true,
+            folderName:
+              saved.folderName ||
+              `${backupParentName ? backupParentName + " / " : ""}${saved.handle.name}`,
+          };
+        }
+      } catch (error) {
+        // No stored handle is a valid first-run state.
+      }
+    }
+
+    if (backupDirHandle) {
+      const permission = await queryBackupPermission(backupDirHandle);
+      status.backup = {
+        ...status.backup,
+        configured: true,
+        permission,
+        folderName:
+          status.backup.folderName ||
+          `${backupParentName ? backupParentName + " / " : ""}${backupDirHandle.name}`,
+      };
+    } else {
+      status.backup = {
+        ...status.backup,
+        configured: false,
+        permission: "unknown",
+      };
+    }
+    updateStatusMeta();
+    emitStatus();
+    return copy(status.backup);
+  }
+
+  async function getBackupDir(requestPermission) {
+    if (!backupDirHandle) await refreshBackupStatus();
+    if (!backupDirHandle) return null;
+
+    let permission = await queryBackupPermission(backupDirHandle);
+    if (
+      permission !== "granted" &&
+      requestPermission &&
+      typeof backupDirHandle.requestPermission === "function"
+    ) {
+      try {
+        permission = await backupDirHandle.requestPermission({ mode: "readwrite" });
+      } catch (error) {
+        permission = "denied";
+      }
+    }
+
+    status.backup = { ...status.backup, permission };
+    if (permission !== "granted") {
+      emitStatus();
+      return null;
+    }
+    return backupDirHandle;
+  }
+
+  async function setupBackupFolder() {
+    const picker = directoryPicker();
+    if (!picker) {
+      status.backup = {
+        ...status.backup,
+        configured: false,
+        lastError: "Der Browser unterstützt keine Ordnerauswahl. Nutze den JSON-Export.",
+      };
+      emitStatus();
+      return { ok: false, error: status.backup.lastError };
+    }
+
+    try {
+      const parent = await picker();
+      if (!parent) throw new Error("Kein Ordner ausgewählt.");
+      const dir = await parent.getDirectoryHandle(config.backupFolderName, {
+        create: true,
+      });
+      backupDirHandle = dir;
+      backupParentName = parent.name || "";
+      const folderName = `${backupParentName ? backupParentName + " / " : ""}${dir.name}`;
+
+      try {
+        await idbPut("handles", {
+          id: "backupDir",
+          handle: dir,
+          parentName: backupParentName,
+          folderName,
+          savedAt: nowIso(),
+        });
+      } catch (error) {
+        // In-memory handles (and some test doubles) cannot be structured-cloned.
+      }
+
+      status.backup = {
+        ...status.backup,
+        configured: true,
+        permission: "granted",
+        folderName,
+        lastError: null,
+      };
+      updateStatusMeta();
+      emitStatus();
+      return { ok: true, folderName };
+    } catch (error) {
+      const message =
+        error && error.name === "AbortError"
+          ? "Ordnerauswahl abgebrochen."
+          : error.message || String(error);
+      status.backup = {
+        ...status.backup,
+        lastError: message,
+      };
+      emitStatus();
+      return { ok: false, error: message };
+    }
+  }
+
+  async function reconnectBackupFolder() {
+    if (!backupDirHandle) await refreshBackupStatus();
+    if (!backupDirHandle) {
+      return { ok: false, error: "Noch kein Sicherungsordner eingerichtet." };
+    }
+    const dir = await getBackupDir(true);
+    if (!dir) {
+      return {
+        ok: false,
+        error: "Der Zugriff auf den Sicherungsordner wurde nicht erlaubt.",
+        permission: status.backup.permission,
+      };
+    }
+    emitStatus();
+    return { ok: true, permission: "granted" };
+  }
+
+  async function writeTextFile(dir, name, text) {
+    const handle = await dir.getFileHandle(name, { create: true });
+    const writable = await handle.createWritable();
+    await writable.write(text);
+    await writable.close();
+  }
+
+  function backupFileName(reason, date) {
+    const day = date.toISOString().slice(0, 10);
+    const stamp = date
+      .toISOString()
+      .replace(/[:.]/g, "-")
+      .replace("T", "_")
+      .slice(0, 19);
+    const safeReason = String(reason || "manual")
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "manual";
+    return {
+      daily: `Wirkungsjournal-${day}.json`,
+      snapshot: `Wirkungsjournal-${safeReason}-${stamp}.json`,
+    };
+  }
+
+  async function pruneBackups(dir) {
+    const names = [];
+    for await (const entry of dir.values()) {
+      if (entry.kind === "file" && entry.name.endsWith(".json")) {
+        names.push(entry.name);
+      }
+    }
+
+    const daily = names
+      .filter((name) => /^Wirkungsjournal-\d{4}-\d{2}-\d{2}\.json$/.test(name))
+      .sort();
+    const pre = names
+      .filter((name) => /^Wirkungsjournal-pre-/.test(name))
+      .sort();
+    const manual = names
+      .filter((name) => /^Wirkungsjournal-manual-/.test(name))
+      .sort();
+
+    const toDelete = [
+      ...daily.slice(0, Math.max(0, daily.length - 30)),
+      ...pre.slice(0, Math.max(0, pre.length - 20)),
+      ...manual.slice(0, Math.max(0, manual.length - 10)),
+    ];
+
+    for (const name of toDelete) {
+      try {
+        await dir.removeEntry(name);
+      } catch (error) {
+        // Retention is best-effort; never fail a backup because cleanup failed.
+      }
+    }
+  }
+
+  async function writeBackup(state, reason) {
+    const dir = await getBackupDir(false);
+    if (!dir) {
+      const message = status.backup.configured
+        ? `Zugriff auf den Sicherungsordner fehlt (${status.backup.permission}).`
+        : "Noch kein Sicherungsordner eingerichtet.";
+      status.backup = { ...status.backup, lastError: message, pending: false };
+      emitStatus();
+      return { ok: false, error: message };
+    }
+
+    let payload;
+    try {
+      payload = await buildBackupPayload(state, reason);
+    } catch (error) {
+      status.backup = {
+        ...status.backup,
+        lastError: error.message || String(error),
+        pending: false,
+      };
+      emitStatus();
+      return { ok: false, error: status.backup.lastError };
+    }
+
+    const date = new Date();
+    const names = backupFileName(reason, date);
+    const warnings = [];
+
+    try {
+      await writeTextFile(dir, "Wirkungsjournal-latest.json", payload.raw);
+    } catch (error) {
+      status.backup = {
+        ...status.backup,
+        lastError: error.message || String(error),
+        pending: false,
+      };
+      emitStatus();
+      return { ok: false, error: status.backup.lastError };
+    }
+
+    try {
+      await writeTextFile(dir, names.daily, payload.raw);
+    } catch (error) {
+      warnings.push(`Tagesdatei: ${error.message || error}`);
+    }
+
+    const reasonText = String(reason || "manual");
+    if (
+      IMMEDIATE_BACKUP_REASONS.has(reasonText) ||
+      reasonText.startsWith("pre-")
+    ) {
+      try {
+        await writeTextFile(dir, names.snapshot, payload.raw);
+      } catch (error) {
+        warnings.push(`Schnappschuss: ${error.message || error}`);
+      }
+    }
+
+    try {
+      await pruneBackups(dir);
+    } catch (error) {
+      warnings.push(`Aufräumen: ${error.message || error}`);
+    }
+
+    const savedAt = nowIso();
+    status.backup = {
+      ...status.backup,
+      configured: true,
+      permission: "granted",
+      lastSuccessAt: savedAt,
+      lastError: warnings.length ? warnings.join(" ") : null,
+      pending: false,
+      lastFile: "Wirkungsjournal-latest.json",
+    };
+    try {
+      await idbPut("meta", {
+        id: "backupStatus",
+        lastBackupAt: savedAt,
+        file: status.backup.lastFile,
+        folderName: status.backup.folderName,
+      });
+    } catch (error) {
+      // Status persistence is diagnostic only.
+    }
+    updateStatusMeta();
+    emitStatus();
+    return {
+      ok: true,
+      file: "Wirkungsjournal-latest.json",
+      savedAt,
+      meta: payload.meta,
+      warnings,
+    };
+  }
+
+  async function listBackups() {
+    const dir = await getBackupDir(false);
+    if (!dir) return [];
+    const backups = [];
+    for await (const entry of dir.values()) {
+      if (entry.kind !== "file" || !entry.name.endsWith(".json")) continue;
+      try {
+        const handle = await dir.getFileHandle(entry.name);
+        const file = await handle.getFile();
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        const meta = parsed && parsed.__meta ? parsed.__meta : null;
+        backups.push({
+          name: entry.name,
+          exportedAt: meta ? meta.exportedAt : null,
+          reason: meta ? meta.reason : "unknown",
+          counts: meta ? meta.counts : countState(parsed),
+          size: text.length,
+          valid: true,
+          hasChecksum: Boolean(meta && meta.checksum),
+        });
+      } catch (error) {
+        backups.push({
+          name: entry.name,
+          valid: false,
+          error: error.message || String(error),
+        });
+      }
+    }
+    return backups.sort((a, b) =>
+      String(b.exportedAt || b.name).localeCompare(String(a.exportedAt || a.name))
+    );
+  }
+
+  async function restoreBackup(name) {
+    const dir = await getBackupDir(false);
+    if (!dir) throw new Error("Sicherungsordner ist nicht verfügbar.");
+    const handle = await dir.getFileHandle(name);
+    const file = await handle.getFile();
+    const text = await file.text();
+    const parsed = JSON.parse(text);
+
+    if (parsed && parsed.__meta && parsed.__meta.format === "wirkungsjournal-backup") {
+      const { __meta, ...state } = parsed;
+      const actual = await checksum(JSON.stringify(state));
+      return {
+        state,
+        meta: __meta,
+        checksumOk: __meta.checksum ? __meta.checksum === actual : null,
+      };
+    }
+
+    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) {
+      throw new Error("Die Datei enthält keine gültige Journal-Sicherung.");
+    }
+    return { state: parsed, meta: null, checksumOk: null };
+  }
+
+  function scheduleBackup(state, reason) {
+    if (!status.backup.configured) {
+      return Promise.resolve({ ok: false, skipped: true });
+    }
+
+    let snapshot;
+    try {
+      snapshot = JSON.parse(JSON.stringify(state));
+    } catch (error) {
+      return Promise.resolve({ ok: false, error: error.message });
+    }
+
+    const reasonText = String(reason || "edit");
+    if (IMMEDIATE_BACKUP_REASONS.has(reasonText) || reasonText.startsWith("pre-")) {
+      return writeBackup(snapshot, reasonText);
+    }
+
+    pendingBackup = { state: snapshot, reason: reasonText };
+    status.backup = { ...status.backup, pending: true };
+    emitStatus();
+    clearTimeout(backupTimer);
+    backupTimer = setTimeout(() => {
+      const pending = pendingBackup;
+      pendingBackup = null;
+      status.backup = { ...status.backup, pending: false };
+      if (pending) {
+        writeBackup(pending.state, pending.reason);
+      } else {
+        emitStatus();
+      }
+    }, 1200);
+    return Promise.resolve({ ok: true, scheduled: true });
   }
 
   window.JournalStorage = {
@@ -443,6 +928,12 @@
     requestPersistentStorage,
     quarantine,
     refreshEnvironment,
+    setupBackupFolder,
+    reconnectBackupFolder,
+    refreshBackupStatus,
+    writeBackup,
+    listBackups,
+    restoreBackup,
     _config: config,
     _status: status,
   };

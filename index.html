@@ -1540,6 +1540,11 @@
       <div id="storageRecoveryActions" style="display:flex; flex-wrap:wrap; gap:0.5rem;"></div>
     </div>
 
+    <div class="pwa-update-banner hidden" id="backupWarningBanner" role="status" style="background:#fff7ed; border-color:#fdba74; color:#7c2d12;">
+      <span>⚠️ Noch keine externe Sicherung. Bei gelöschten Browserdaten wären die Einträge weg.</span>
+      <button type="button" class="btn btn-outline btn-sm" id="btnSetupBackupBanner">Sicherungsordner wählen</button>
+    </div>
+
     <!-- ======================================================================
          TAB 1: SCHNELLERFASSUNG
          ====================================================================== -->
@@ -2122,8 +2127,30 @@
             <h2 class="card-title">💾 Datensicherung &amp; Reset</h2>
           </div>
           <p style="font-size:0.88rem; color:var(--text-muted); margin-bottom:1rem;">
-            Alle Eingaben werden automatisch lokal in deinem Browser gespeichert (100 % offline-fähig, keine Serverübertragung). Nutze JSON-Backups, um Stände zu archivieren oder auf ein anderes Gerät zu übertragen.
+            Alle Eingaben werden lokal auf diesem Gerät gespeichert (100 % offline-fähig, keine Serverübertragung). Richte zusätzlich die automatische Sicherung ein, damit die Daten auch beim Löschen der Browserdaten wiederhergestellt werden können.
           </p>
+
+          <div id="externalBackupBox" style="background:var(--bg-subtle); border:1px solid var(--border); border-radius:var(--radius-sm); padding:0.85rem; margin-bottom:1rem;">
+            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:0.5rem; margin-bottom:0.4rem;">
+              <strong style="color:var(--primary);">Automatische Sicherung auf diesem PC</strong>
+              <span class="badge badge-mediate" id="backupStatusBadge">Noch nicht eingerichtet</span>
+            </div>
+            <p id="backupStatusDetails" style="font-size:0.84rem; color:var(--text-muted); margin-bottom:0.6rem;"></p>
+            <div style="display:flex; flex-wrap:wrap; gap:0.45rem;">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnSetupBackupFolder">
+                Sicherungsordner wählen
+              </button>
+              <button type="button" class="btn btn-outline btn-sm hidden" id="btnReconnectBackupFolder">
+                Zugriff bestätigen
+              </button>
+              <button type="button" class="btn btn-outline btn-sm hidden" id="btnBackupNow">
+                Jetzt sichern
+              </button>
+            </div>
+            <div class="form-hint" style="margin-top:0.45rem;">
+              Empfohlen: <strong>Dokumente\Wirkungsjournal-Backups</strong>. Die App legt dort automatisch eine aktuelle JSON-Sicherung und Tagesstände ab.
+            </div>
+          </div>
 
           <div style="display:flex; flex-direction:column; gap:0.65rem;">
             <div class="grid-2" style="gap:0.65rem;">
@@ -2939,6 +2966,65 @@
           <div><strong>Belegung:</strong> ${quotaState}</div>
         </div>
       `;
+    }
+
+    function updateBackupUi() {
+      if (!window.JournalStorage) return;
+      const backup = JournalStorage.getStatus().backup;
+      const details = document.getElementById("backupStatusDetails");
+      const statusBadge = document.getElementById("backupStatusBadge");
+      const banner = document.getElementById("backupWarningBanner");
+      const bannerButton = document.getElementById("btnSetupBackupBanner");
+      const setupButton = document.getElementById("btnSetupBackupFolder");
+      const reconnectButton = document.getElementById("btnReconnectBackupFolder");
+      const backupNowButton = document.getElementById("btnBackupNow");
+
+      const needsPermission = backup.configured && backup.permission !== "granted";
+      const needsSetup = !backup.configured;
+
+      if (statusBadge) {
+        statusBadge.textContent = needsSetup
+          ? "Noch nicht eingerichtet"
+          : (needsPermission ? "Zugriff bestätigen" : "Aktiv");
+        statusBadge.style.background = needsSetup || needsPermission
+          ? "var(--accent-soft)"
+          : "var(--success-soft)";
+        statusBadge.style.color = needsSetup || needsPermission ? "#92400e" : "#14532d";
+      }
+
+      if (details) {
+        if (needsSetup) {
+          details.textContent = "Noch nicht eingerichtet. Wähle einen Ordner außerhalb des Browsers, am besten unter Dokumente.";
+        } else {
+          const pieces = [backup.folderName || "Ordner gewählt"];
+          pieces.push(needsPermission ? "Zugriff muss bestätigt werden" : "Zugriff erlaubt");
+          pieces.push(backup.lastSuccessAt
+            ? `Letzte Sicherung ${formatSavedTime(backup.lastSuccessAt)}`
+            : "Noch keine Sicherung");
+          if (backup.pending) pieces.push("Sicherung läuft…");
+          if (backup.lastError) pieces.push(`⚠️ ${backup.lastError}`);
+          details.textContent = pieces.join(" · ");
+        }
+      }
+
+      if (banner) {
+        banner.classList.toggle("hidden", backup.configured && !needsPermission);
+        const bannerText = banner.querySelector("span");
+        if (bannerText) {
+          bannerText.textContent = needsPermission
+            ? "⚠️ Der Zugriff auf den Sicherungsordner muss bestätigt werden."
+            : "⚠️ Noch keine externe Sicherung. Bei gelöschten Browserdaten wären die Einträge weg.";
+        }
+      }
+      if (bannerButton) {
+        bannerButton.textContent = needsPermission ? "Zugriff bestätigen" : "Sicherungsordner wählen";
+      }
+      if (setupButton) {
+        setupButton.textContent = backup.configured ? "Sicherungsordner ändern" : "Sicherungsordner wählen";
+      }
+      reconnectButton?.classList.toggle("hidden", !needsPermission);
+      backupNowButton?.classList.toggle("hidden", needsSetup || needsPermission);
+      updateStorageStatusUi();
     }
 
     async function loadState() {
@@ -6035,6 +6121,52 @@
       });
 
       // Tab 4: Einstellungen, Schwerpunkte, Schnell-Notizen & Backup
+      const chooseBackupFolder = async () => {
+        try {
+          const result = await JournalStorage.setupBackupFolder();
+          if (!result.ok) {
+            updateBackupUi();
+            showToast(`⚠️ ${result.error}`);
+            return;
+          }
+          showToast(`✓ Sicherungsordner: ${result.folderName}`);
+          updateBackupUi();
+          const backup = await JournalStorage.writeBackup(state, "manual");
+          showToast(backup.ok
+            ? "✓ Erste Sicherung angelegt"
+            : `⚠️ ${backup.error}`);
+        } catch (err) {
+          showToast(`⚠️ ${err.message}`);
+        }
+      };
+
+      const reconnectBackupFolder = async () => {
+        const result = await JournalStorage.reconnectBackupFolder();
+        updateBackupUi();
+        if (!result.ok) {
+          showToast(`⚠️ ${result.error}`);
+          return;
+        }
+        showToast("✓ Zugriff auf den Sicherungsordner bestätigt");
+        const backup = await JournalStorage.writeBackup(state, "manual");
+        if (backup.ok) showToast("✓ Sicherung aktualisiert");
+      };
+
+      document.getElementById("btnSetupBackupFolder").addEventListener("click", chooseBackupFolder);
+      document.getElementById("btnSetupBackupBanner").addEventListener("click", () => {
+        if (JournalStorage.getStatus().backup.configured) {
+          reconnectBackupFolder();
+        } else {
+          chooseBackupFolder();
+        }
+      });
+      document.getElementById("btnReconnectBackupFolder").addEventListener("click", reconnectBackupFolder);
+      document.getElementById("btnBackupNow").addEventListener("click", async () => {
+        const result = await JournalStorage.writeBackup(state, "manual");
+        updateBackupUi();
+        showToast(result.ok ? "✓ Sicherung angelegt" : `⚠️ ${result.error}`);
+      });
+
       document.getElementById("btnRequestPersist").addEventListener("click", async () => {
         const granted = await JournalStorage.requestPersistentStorage();
         updateStorageStatusUi();
@@ -6237,11 +6369,19 @@
             legacyKeys: APP_CONFIG.legacyStorageKeys,
             appVersion: APP_CONFIG.appVersion
           });
-          JournalStorage.onStatus(updateStorageStatusUi);
+          JournalStorage.onStatus(() => {
+            updateStorageStatusUi();
+            updateBackupUi();
+          });
           await JournalStorage.refreshEnvironment();
         }
         initPwaUi();
         await loadState();
+        updateBackupUi();
+        const startupBackup = JournalStorage.getStatus().backup;
+        if (startupBackup.configured && startupBackup.permission === "granted") {
+          JournalStorage.writeBackup(state, "startup");
+        }
         const today = getTodayStr();
         uiState.focusDate = today;
         document.getElementById("entryDateInput").value = today;
