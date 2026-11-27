@@ -2409,13 +2409,50 @@
   </div>
 
   <!-- MODAL 3: BESTÄTIGUNGSDIALOG -->
-  <div class="modal-backdrop" id="confirmModal" role="dialog" aria-modal="true">
+  <div class="modal-backdrop" id="confirmModal" role="dialog" aria-modal="true" style="z-index:110;">
     <div class="modal-box" style="max-width:440px;">
       <h3 class="card-title" id="confirmTitle" style="margin-bottom:0.5rem;">Bestätigung</h3>
       <p id="confirmMessage" style="font-size:0.92rem; color:var(--text-muted); margin-bottom:1.25rem;"></p>
       <div style="display:flex; justify-content:flex-end; gap:0.6rem;">
         <button type="button" class="btn btn-outline" id="btnConfirmCancel">Abbrechen</button>
         <button type="button" class="btn btn-primary" id="btnConfirmOk">Bestätigen</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 4: SICHERUNG WIEDERHERSTELLEN -->
+  <div class="modal-backdrop" id="restoreBackupModal" role="dialog" aria-modal="true">
+    <div class="modal-box" style="max-width:680px;">
+      <div class="card-header">
+        <h3 class="card-title">♻️ Sicherung wiederherstellen</h3>
+        <button type="button" class="btn btn-outline btn-sm" id="btnCloseRestoreBackupModal">✕</button>
+      </div>
+      <p style="font-size:0.88rem; color:var(--text-muted); margin-bottom:0.75rem;">
+        Wähle eine Sicherung aus dem Sicherungsordner oder eine lokale Sicherung. Der aktuelle Stand wird vor der Wiederherstellung gesichert.
+      </p>
+      <div class="bundle-checklist" id="restoreBackupList" style="max-height:320px;"></div>
+      <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:0.6rem; margin-top:1rem;">
+        <button type="button" class="btn btn-outline" id="btnConnectBackupFromRestore">Sicherungsordner verbinden</button>
+        <button type="button" class="btn btn-outline" id="btnCloseRestoreBackupModal2">Schließen</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 5: ALLE DATEN LÖSCHEN -->
+  <div class="modal-backdrop" id="clearDataModal" role="dialog" aria-modal="true">
+    <div class="modal-box" style="max-width:480px;">
+      <div class="card-header">
+        <h3 class="card-title" style="color:var(--danger);">🗑️ Alle Daten löschen?</h3>
+        <button type="button" class="btn btn-outline btn-sm" id="btnCloseClearDataModal">✕</button>
+      </div>
+      <p style="font-size:0.9rem; color:var(--text-muted); margin-bottom:0.85rem;">
+        Dabei werden Zeitblöcke, Projekte, Archive, Abwesenheiten und Einstellungen zurückgesetzt. Vorher wird automatisch eine Sicherung des aktuellen Standes abgelegt.
+      </p>
+      <label class="form-label" for="clearDataConfirmInput">Zum Bestätigen <strong>LÖSCHEN</strong> eingeben</label>
+      <input type="text" id="clearDataConfirmInput" autocomplete="off" placeholder="LÖSCHEN" />
+      <div style="display:flex; justify-content:flex-end; gap:0.6rem; margin-top:1rem;">
+        <button type="button" class="btn btn-outline" id="btnCancelClearData">Abbrechen</button>
+        <button type="button" class="btn btn-danger-outline" id="btnConfirmClearData">Endgültig löschen</button>
       </div>
     </div>
   </div>
@@ -2906,6 +2943,22 @@
       messageEl.textContent = message;
       actions.innerHTML = "";
 
+      const restoreBtn = document.createElement("button");
+      restoreBtn.type = "button";
+      restoreBtn.className = "btn btn-secondary btn-sm";
+      restoreBtn.textContent = "Sicherung wiederherstellen";
+      restoreBtn.addEventListener("click", () => openRestoreBackupModal());
+      actions.appendChild(restoreBtn);
+
+      const importBtn = document.createElement("button");
+      importBtn.type = "button";
+      importBtn.className = "btn btn-outline btn-sm";
+      importBtn.textContent = "JSON-Backup importieren";
+      importBtn.addEventListener("click", () => {
+        document.getElementById("inputImportJson")?.click();
+      });
+      actions.appendChild(importBtn);
+
       if (options.blocking) {
         const resetBtn = document.createElement("button");
         resetBtn.type = "button";
@@ -3027,6 +3080,311 @@
       updateStorageStatusUi();
     }
 
+    function refreshAfterStateReplacement() {
+      renderSingleModuleChips();
+      renderMultiModuleChips();
+      renderQuickNoteTags();
+      renderMeasureSuggestions();
+      renderPeriodArchiveAndJournal();
+      renderSettingsTab();
+      if (uiState.activeTab === "impact") renderImpactTab();
+      if (uiState.activeTab === "report") renderReportTab();
+      updateStorageStatusUi();
+      updateBackupUi();
+    }
+
+    function renderPeriodArchiveAndJournal() {
+      renderArchiveSelect();
+      renderPeriodJournal();
+    }
+
+    async function openRestoreBackupModal() {
+      const modal = document.getElementById("restoreBackupModal");
+      const list = document.getElementById("restoreBackupList");
+      if (!modal || !list) return;
+      modal.classList.add("open");
+      list.innerHTML = `<p style="font-size:0.84rem; color:var(--text-muted); padding:0.5rem;">Sicherungen werden geladen…</p>`;
+
+      let external = [];
+      let local = [];
+      try {
+        external = await JournalStorage.listBackups();
+      } catch (err) {
+        external = [];
+      }
+      try {
+        local = await JournalStorage.listLocalSnapshots();
+      } catch (err) {
+        local = [];
+      }
+
+      const rows = [];
+
+      external.forEach((backup) => {
+        const counts = backup.counts || {};
+        const label = backup.exportedAt
+          ? new Date(backup.exportedAt).toLocaleString("de-DE")
+          : backup.name;
+        rows.push(`
+          <div class="bundle-check-row" style="align-items:center; justify-content:space-between;">
+            <div style="flex:1;">
+              <div><strong>${escapeHtml(backup.name)}</strong></div>
+              <div style="color:var(--text-muted); font-size:0.8rem;">
+                ${escapeHtml(label)} · ${counts.entries ?? "?"} Zeitblöcke · ${counts.events ?? "?"} Projekte
+                ${backup.checksumOk === false ? " · ⚠️ Prüfsumme abweichend" : ""}
+              </div>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" data-restore-kind="external" data-restore-id="${escapeHtml(backup.name)}">
+              Wiederherstellen
+            </button>
+          </div>
+        `);
+      });
+
+      local.forEach((snapshot) => {
+        const counts = snapshot.counts || {};
+        rows.push(`
+          <div class="bundle-check-row" style="align-items:center; justify-content:space-between;">
+            <div style="flex:1;">
+              <div><strong>Lokale Sicherung: ${escapeHtml(snapshot.reason)}</strong></div>
+              <div style="color:var(--text-muted); font-size:0.8rem;">
+                ${escapeHtml(new Date(snapshot.savedAt).toLocaleString("de-DE"))}
+                ${counts.entries != null ? ` · ${counts.entries} Zeitblöcke` : ""}
+              </div>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" data-restore-kind="local" data-restore-id="${escapeHtml(snapshot.id)}">
+              Wiederherstellen
+            </button>
+          </div>
+        `);
+      });
+
+      if (rows.length === 0) {
+        list.innerHTML = `<p style="font-size:0.86rem; color:var(--text-muted); padding:0.5rem;">Keine Sicherung gefunden. Verbinde den Sicherungsordner oder importiere eine JSON-Datei.</p>`;
+      } else {
+        list.innerHTML = rows.join("");
+      }
+    }
+
+    function closeRestoreBackupModal() {
+      document.getElementById("restoreBackupModal")?.classList.remove("open");
+    }
+
+    function restoreSelectedBackup(kind, id) {
+      showConfirmDialog(
+        "Sicherung wiederherstellen?",
+        "Der aktuelle Stand wird vorher als Sicherung abgelegt. Anschließend wird der gewählte Stand geladen.",
+        async () => {
+          try {
+            const result = kind === "external"
+              ? await JournalStorage.restoreBackup(id)
+              : await JournalStorage.restoreLocalSnapshot(id);
+            if (result.checksumOk === false) {
+              showToast("⚠️ Prüfsumme weicht ab – Sicherung wurde nicht geladen.");
+              return;
+            }
+            await JournalStorage.preserveSnapshot(state, "pre-restore");
+            const backupStatus = JournalStorage.getStatus().backup;
+            if (backupStatus.configured && backupStatus.permission === "granted") {
+              await JournalStorage.writeBackup(state, "pre-restore");
+            }
+            state = normalizeStateSnapshot(result.state);
+            storageRecoveryPending = false;
+            saveState("restore");
+            hideStorageRecovery();
+            closeRestoreBackupModal();
+            refreshAfterStateReplacement();
+            showToast("✓ Sicherung wiederhergestellt");
+          } catch (err) {
+            showToast(`⚠️ ${err.message || "Sicherung konnte nicht geladen werden."}`);
+          }
+        }
+      );
+    }
+
+    function openClearDataModal() {
+      const modal = document.getElementById("clearDataModal");
+      const input = document.getElementById("clearDataConfirmInput");
+      if (!modal || !input) return;
+      input.value = "";
+      modal.classList.add("open");
+      setTimeout(() => input.focus(), 50);
+    }
+
+    function closeClearDataModal() {
+      document.getElementById("clearDataModal")?.classList.remove("open");
+    }
+
+    async function performClearAllData() {
+      const input = document.getElementById("clearDataConfirmInput");
+      if (!input || input.value.trim() !== "LÖSCHEN") {
+        showToast("⚠️ Bitte LÖSCHEN exakt eingeben.");
+        input?.focus();
+        return;
+      }
+
+      const button = document.getElementById("btnConfirmClearData");
+      if (button) {
+        button.disabled = true;
+        button.textContent = "Lösche…";
+      }
+
+      try {
+        const result = await JournalStorage.clearAll(state);
+        state = createDefaultState();
+        uiState.currentArchiveKey = "current";
+        uiState.selectedModuleId = null;
+        uiState.selectedWorkMode = null;
+        uiState.multiModuleId = null;
+        uiState.editingSchwerpunktId = null;
+        uiState.editingBasisId = null;
+        storageRecoveryPending = false;
+        hideStorageRecovery();
+        closeClearDataModal();
+        refreshAfterStateReplacement();
+        updateSaveBadge(null);
+        if (result.backup && result.backup.ok === false && !result.backup.skipped) {
+          showToast("Journal zurückgesetzt. Die externe Sicherung schlug fehl; eine lokale Sicherung wurde behalten.");
+        } else {
+          showToast("Journal zurückgesetzt. Eine Sicherung des alten Standes wurde behalten.");
+        }
+      } catch (err) {
+        showToast(`⚠️ Zurücksetzen fehlgeschlagen: ${err.message}`);
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = "Endgültig löschen";
+        }
+      }
+    }
+
+    async function exportJSON() {
+      try {
+        const file = window.JournalStorage
+          ? await JournalStorage.buildBackupFile(state, "export")
+          : { text: JSON.stringify(state, null, 2) };
+        const blob = new Blob([file.text], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `Journal_Backup_${getTodayStr()}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        showToast("JSON-Backup gesichert");
+      } catch (err) {
+        showToast(`⚠️ Export fehlgeschlagen: ${err.message}`);
+      }
+    }
+
+    async function importJsonFile(file) {
+      if (!file) return;
+      let text;
+      try {
+        text = await file.text();
+      } catch (err) {
+        showToast("⚠️ Datei konnte nicht gelesen werden.");
+        return;
+      }
+
+      let parsed;
+      try {
+        parsed = await JournalStorage.validateBackupText(text);
+      } catch (err) {
+        showToast(`⚠️ ${err.message}`);
+        return;
+      }
+
+      const counts = {
+        entries: Array.isArray(parsed.state.entries) ? parsed.state.entries.length : 0,
+        events: Array.isArray(parsed.state.events) ? parsed.state.events.length : 0,
+        archives: parsed.state.archives ? Object.keys(parsed.state.archives).length : 0
+      };
+      const checksumNote = parsed.checksumOk === false
+        ? "\n\n⚠️ Die Prüfsumme stimmt nicht. Die Datei wurde möglicherweise verändert."
+        : "";
+
+      showConfirmDialog(
+        "JSON-Backup importieren?",
+        `Die Datei enthält ${counts.entries} Zeitblöcke, ${counts.events} Projekte und ${counts.archives} Archive. Der aktuelle Stand wird vorher gesichert.${checksumNote}`,
+        async () => {
+          try {
+            await JournalStorage.preserveSnapshot(state, "pre-import");
+            const backupStatus = JournalStorage.getStatus().backup;
+            if (backupStatus.configured && backupStatus.permission === "granted") {
+              await JournalStorage.writeBackup(state, "pre-import");
+            }
+            state = normalizeStateSnapshot(parsed.state);
+            storageRecoveryPending = false;
+            saveState("import");
+            hideStorageRecovery();
+            refreshAfterStateReplacement();
+            showToast("✓ JSON-Backup erfolgreich importiert");
+          } catch (err) {
+            showToast(`⚠️ Import fehlgeschlagen: ${err.message}`);
+          }
+        }
+      );
+    }
+
+    function normalizeStateSnapshot(parsed) {
+      const def = createDefaultState();
+
+      let migratedSchwerpunkte;
+      if (Array.isArray(parsed.settings?.schwerpunkte) && parsed.settings.schwerpunkte.length > 0) {
+        migratedSchwerpunkte = parsed.settings.schwerpunkte.map(normalizeSchwerpunktItem);
+      } else {
+        migratedSchwerpunkte = cloneDefaultSchwerpunkte().map(m => ({
+          ...m,
+          active: parsed.settings?.activeModules?.[m.id] !== undefined
+            ? parsed.settings.activeModules[m.id] !== false
+            : m.active
+        }));
+      }
+
+      let migratedBasis;
+      if (Array.isArray(parsed.settings?.basisModules) && parsed.settings.basisModules.length > 0) {
+        migratedBasis = DEFAULT_BASIS_MODULES.map(defB => {
+          const existingB = parsed.settings.basisModules.find(x => x.id === defB.id);
+          return normalizeBasisItem(existingB || defB);
+        });
+      } else {
+        migratedBasis = cloneDefaultBasisModules();
+      }
+
+      const syncedActiveModules = {};
+      migratedSchwerpunkte.forEach(m => { syncedActiveModules[m.id] = m.active !== false; });
+
+      const nextState = {
+        settings: {
+          ...def.settings,
+          ...(parsed.settings || {}),
+          schwerpunkte: migratedSchwerpunkte,
+          basisModules: migratedBasis,
+          activeModules: syncedActiveModules,
+          quickNotes: Array.isArray(parsed.settings?.quickNotes) && parsed.settings.quickNotes.length > 0
+            ? parsed.settings.quickNotes.map(n => String(n).trim()).filter(Boolean)
+            : [...APP_CONFIG.defaultQuickNotes]
+        },
+        entries: [],
+        events: [],
+        absences: (parsed.absences && typeof parsed.absences === "object") ? parsed.absences : {},
+        dayOverrides: (parsed.dayOverrides && typeof parsed.dayOverrides === "object") ? parsed.dayOverrides : {},
+        archives: parsed.archives || {},
+        supervisorNotes: String(parsed.supervisorNotes || "")
+      };
+
+      nextState.entries = Array.isArray(parsed.entries) ? parsed.entries.map(normalizeEntry) : [];
+      nextState.events = Array.isArray(parsed.events) ? parsed.events.map(normalizeEvent) : [];
+
+      const validEventIds = new Set(nextState.events.map(ev => ev.id));
+      nextState.entries.forEach(ent => {
+        if (ent.eventId && !validEventIds.has(ent.eventId)) {
+          ent.eventId = null;
+        }
+      });
+
+      return nextState;
+    }
+
     async function loadState() {
       let loaded;
       try {
@@ -3058,61 +3416,7 @@
 
       try {
         const parsed = JSON.parse(loaded.raw);
-        const def = createDefaultState();
-
-        let migratedSchwerpunkte;
-        if (Array.isArray(parsed.settings?.schwerpunkte) && parsed.settings.schwerpunkte.length > 0) {
-          migratedSchwerpunkte = parsed.settings.schwerpunkte.map(normalizeSchwerpunktItem);
-        } else {
-          migratedSchwerpunkte = cloneDefaultSchwerpunkte().map(m => ({
-            ...m,
-            active: parsed.settings?.activeModules?.[m.id] !== undefined
-              ? parsed.settings.activeModules[m.id] !== false
-              : m.active
-          }));
-        }
-
-        let migratedBasis;
-        if (Array.isArray(parsed.settings?.basisModules) && parsed.settings.basisModules.length > 0) {
-          migratedBasis = DEFAULT_BASIS_MODULES.map(defB => {
-            const existingB = parsed.settings.basisModules.find(x => x.id === defB.id);
-            return normalizeBasisItem(existingB || defB);
-          });
-        } else {
-          migratedBasis = cloneDefaultBasisModules();
-        }
-
-        const syncedActiveModules = {};
-        migratedSchwerpunkte.forEach(m => { syncedActiveModules[m.id] = m.active !== false; });
-
-        state = {
-          settings: {
-            ...def.settings,
-            ...(parsed.settings || {}),
-            schwerpunkte: migratedSchwerpunkte,
-            basisModules: migratedBasis,
-            activeModules: syncedActiveModules,
-            quickNotes: Array.isArray(parsed.settings?.quickNotes) && parsed.settings.quickNotes.length > 0
-              ? parsed.settings.quickNotes.map(n => String(n).trim()).filter(Boolean)
-              : [...APP_CONFIG.defaultQuickNotes]
-          },
-          entries: [],
-          events: [],
-          absences: (parsed.absences && typeof parsed.absences === "object") ? parsed.absences : {},
-          dayOverrides: (parsed.dayOverrides && typeof parsed.dayOverrides === "object") ? parsed.dayOverrides : {},
-          archives: parsed.archives || {},
-          supervisorNotes: String(parsed.supervisorNotes || "")
-        };
-
-        state.entries = Array.isArray(parsed.entries) ? parsed.entries.map(normalizeEntry) : [];
-        state.events = Array.isArray(parsed.events) ? parsed.events.map(normalizeEvent) : [];
-
-        const validEventIds = new Set(state.events.map(ev => ev.id));
-        state.entries.forEach(ent => {
-          if (ent.eventId && !validEventIds.has(ent.eventId)) {
-            ent.eventId = null;
-          }
-        });
+        state = normalizeStateSnapshot(parsed);
 
         storageRecoveryPending = false;
         const recovery = JournalStorage.getStatus().recovery;
@@ -4762,15 +5066,6 @@
       showToast("CSV-Export heruntergeladen");
     }
 
-    function exportJSON() {
-      const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `Journal_Backup_${getTodayStr()}.json`;
-      a.click();
-      showToast("JSON-Backup gesichert");
-    }
-
     /* ==========================================================================
        9. MODULE ANPASSEN & SCHWERPUNKTE KONFIGURIEREN (TAB 4)
        ========================================================================== */
@@ -6279,51 +6574,33 @@
 
       document.getElementById("btnExportJsonSettings").addEventListener("click", exportJSON);
 
-      document.getElementById("inputImportJson").addEventListener("change", (e) => {
+      document.getElementById("inputImportJson").addEventListener("change", async (e) => {
         const file = e.target.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-          try {
-            const parsed = JSON.parse(ev.target.result);
-            localStorage.setItem(APP_CONFIG.storageKey, JSON.stringify(parsed));
-            loadState();
-            renderSingleModuleChips();
-            renderMultiModuleChips();
-            renderQuickNoteTags();
-            renderMeasureSuggestions();
-            renderPeriodJournal();
-            renderSettingsTab();
-            showToast("✓ JSON-Backup erfolgreich importiert");
-          } catch (err) {
-            showToast("⚠️ Fehlerhafte JSON-Datei.");
-          }
-        };
-        reader.readAsText(file);
         e.target.value = "";
+        if (file) await importJsonFile(file);
       });
 
-      document.getElementById("btnClearAllData").addEventListener("click", () => {
-        showConfirmDialog(
-          "Alle Daten unwiderruflich löschen?",
-          "Möchtest du wirklich alle erfassten Zeitblöcke, Projekte, Archive und Einstellungen zurücksetzen?",
-          () => {
-            localStorage.removeItem(APP_CONFIG.storageKey);
-            state = createDefaultState();
-            uiState.currentArchiveKey = "current";
-            uiState.selectedModuleId = null;
-            uiState.selectedWorkMode = null;
-            uiState.editingSchwerpunktId = null;
-            uiState.editingBasisId = null;
-            renderSingleModuleChips();
-            renderMultiModuleChips();
-            renderQuickNoteTags();
-            renderMeasureSuggestions();
-            renderPeriodJournal();
-            renderSettingsTab();
-            showToast("Journal vollständig zurückgesetzt");
-          }
-        );
+      document.getElementById("btnClearAllData").addEventListener("click", openClearDataModal);
+      document.getElementById("btnCloseClearDataModal").addEventListener("click", closeClearDataModal);
+      document.getElementById("btnCancelClearData").addEventListener("click", closeClearDataModal);
+      document.getElementById("btnConfirmClearData").addEventListener("click", performClearAllData);
+      document.getElementById("clearDataConfirmInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          performClearAllData();
+        }
+      });
+
+      document.getElementById("btnCloseRestoreBackupModal").addEventListener("click", closeRestoreBackupModal);
+      document.getElementById("btnCloseRestoreBackupModal2").addEventListener("click", closeRestoreBackupModal);
+      document.getElementById("btnConnectBackupFromRestore").addEventListener("click", async () => {
+        await chooseBackupFolder();
+        await openRestoreBackupModal();
+      });
+      document.getElementById("restoreBackupList").addEventListener("click", (e) => {
+        const button = e.target.closest("[data-restore-kind]");
+        if (!button) return;
+        restoreSelectedBackup(button.dataset.restoreKind, button.dataset.restoreId);
       });
 
       document.querySelectorAll(".modal-backdrop").forEach(backdrop => {

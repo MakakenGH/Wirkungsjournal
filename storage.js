@@ -861,28 +861,168 @@
     );
   }
 
+  async function buildBackupFile(state, reason) {
+    const payload = await buildBackupPayload(state, reason || "export");
+    return { text: payload.raw, meta: payload.meta };
+  }
+
+  function parseBackupText(text) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      throw new Error("Die Datei ist kein gültiges JSON.");
+    }
+
+    if (parsed && parsed.__meta && parsed.__meta.format === "wirkungsjournal-backup") {
+      const { __meta, ...state } = parsed;
+      return {
+        state,
+        meta: __meta,
+        checksumOk: null,
+        wrapped: true,
+      };
+    }
+
+    if (
+      !parsed ||
+      typeof parsed !== "object" ||
+      !Array.isArray(parsed.entries) ||
+      !parsed.settings ||
+      typeof parsed.settings !== "object"
+    ) {
+      throw new Error("Die Datei enthält keine gültige Journal-Sicherung.");
+    }
+    return { state: parsed, meta: null, checksumOk: null, wrapped: false };
+  }
+
+  async function validateBackupText(text) {
+    const result = parseBackupText(text);
+    if (result.wrapped && result.meta && result.meta.checksum) {
+      const actual = await checksum(JSON.stringify(result.state));
+      result.checksumOk = result.meta.checksum === actual;
+    }
+    return result;
+  }
+
   async function restoreBackup(name) {
     const dir = await getBackupDir(false);
     if (!dir) throw new Error("Sicherungsordner ist nicht verfügbar.");
     const handle = await dir.getFileHandle(name);
     const file = await handle.getFile();
     const text = await file.text();
-    const parsed = JSON.parse(text);
+    return validateBackupText(text);
+  }
 
-    if (parsed && parsed.__meta && parsed.__meta.format === "wirkungsjournal-backup") {
-      const { __meta, ...state } = parsed;
-      const actual = await checksum(JSON.stringify(state));
-      return {
-        state,
-        meta: __meta,
-        checksumOk: __meta.checksum ? __meta.checksum === actual : null,
-      };
+  async function preserveSnapshot(state, reason) {
+    const raw = JSON.stringify(state);
+    const savedAt = nowIso();
+    const id = `${reason || "snapshot"}-${savedAt}`;
+    await idbPut("snapshots", {
+      id,
+      raw,
+      savedAt,
+      reason: reason || "snapshot",
+      revision: status.revision,
+      appVersion: config.appVersion,
+      counts: countState(state),
+    });
+    return { ok: true, id, savedAt };
+  }
+
+  async function listLocalSnapshots() {
+    try {
+      const snapshots = await idbGetAll("snapshots");
+      return snapshots
+        .filter(
+          (snapshot) =>
+            snapshot.id !== "latest" &&
+            !String(snapshot.id).startsWith("daily-") &&
+            !String(snapshot.id).startsWith("recent-")
+        )
+        .map((snapshot) => ({
+          id: snapshot.id,
+          savedAt: snapshot.savedAt,
+          reason: snapshot.reason || "snapshot",
+          counts: snapshot.counts || null,
+          size: (snapshot.raw || "").length,
+        }))
+        .sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)));
+    } catch (error) {
+      return [];
+    }
+  }
+
+  async function restoreLocalSnapshot(id) {
+    const snapshot = await idbGet("snapshots", id);
+    if (!snapshot || !snapshot.raw) {
+      throw new Error("Die lokale Sicherung wurde nicht gefunden.");
+    }
+    const parsed = parseBackupText(snapshot.raw);
+    return {
+      state: parsed.state,
+      meta: {
+        format: "wirkungsjournal-local-snapshot",
+        exportedAt: snapshot.savedAt,
+        reason: snapshot.reason || "",
+        counts: snapshot.counts || countState(parsed.state),
+      },
+      checksumOk: null,
+    };
+  }
+
+  async function clearAll(state) {
+    let preserved = null;
+    let preservedError = null;
+    try {
+      preserved = await preserveSnapshot(state, "pre-reset");
+    } catch (error) {
+      preservedError = error.message || String(error);
     }
 
-    if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.entries)) {
-      throw new Error("Die Datei enthält keine gültige Journal-Sicherung.");
+    let backup = { ok: false, skipped: true };
+    if (status.backup.configured) {
+      backup = await writeBackup(state, "pre-reset");
     }
-    return { state: parsed, meta: null, checksumOk: null };
+
+    try {
+      localStorage.removeItem(config.storageKey);
+      config.legacyKeys.forEach((key) => {
+        try {
+          localStorage.removeItem(key);
+        } catch (error) {
+          // Best-effort legacy cleanup.
+        }
+      });
+    } catch (error) {
+      // The mirror and external backup may still be intact.
+    }
+
+    try {
+      const snapshots = await idbGetAll("snapshots");
+      const keepPrefixes = ["pre-reset-", "pre-import-", "pre-restore-"];
+      await Promise.all(
+        snapshots
+          .filter((snapshot) => !keepPrefixes.some((prefix) => String(snapshot.id).startsWith(prefix)))
+          .map((snapshot) => idbDelete("snapshots", snapshot.id))
+      );
+    } catch (error) {
+      // Keep going: the external backup is the durable safety net.
+    }
+
+    status.local = { ok: true, savedAt: null, error: null, bytes: 0 };
+    status.mirror = { ok: true, savedAt: null, error: null };
+    status.source = "none";
+    status.revision += 1;
+    status.recovery = null;
+    updateStatusMeta();
+    emitStatus();
+    return {
+      ok: true,
+      preserved,
+      preservedError,
+      backup,
+    };
   }
 
   function scheduleBackup(state, reason) {
@@ -934,6 +1074,13 @@
     writeBackup,
     listBackups,
     restoreBackup,
+    buildBackupFile,
+    parseBackupText,
+    validateBackupText,
+    preserveSnapshot,
+    listLocalSnapshots,
+    restoreLocalSnapshot,
+    clearAll,
     _config: config,
     _status: status,
   };

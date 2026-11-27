@@ -1,5 +1,5 @@
 /* Wirkungsjournal offline app shell. Bump CACHE_NAME on every release. */
-const CACHE_NAME = "wirkungsjournal-shell-v4";
+const CACHE_NAME = "wirkungsjournal-shell-v5";
 const APP_SHELL = [
   "./",
   "./index.html",
