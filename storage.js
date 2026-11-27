@@ -29,9 +29,12 @@
     revision: 0,
     source: "none",
     recovery: null,
+    conflict: null,
     lastLoad: null,
   };
 
+  const writerId =
+    "writer_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 8);
   const listeners = [];
   let dbPromise = null;
   let mirrorQueue = Promise.resolve();
@@ -98,6 +101,21 @@
   function safeGet(key) {
     try {
       return localStorage.getItem(key);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function metaKey() {
+    return config.storageKey + "_meta";
+  }
+
+  function readMeta() {
+    const raw = safeGet(metaKey());
+    if (!raw) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : null;
     } catch (error) {
       return null;
     }
@@ -199,6 +217,11 @@
   async function loadRawState() {
     const errors = [];
     let recovery = null;
+    const savedMeta = readMeta();
+    if (savedMeta && Number.isFinite(Number(savedMeta.revision))) {
+      status.revision = Number(savedMeta.revision);
+    }
+    status.conflict = null;
 
     const primary = safeGet(config.storageKey);
     if (primary) {
@@ -278,6 +301,37 @@
 
   function saveLocal(json) {
     const savedAt = nowIso();
+    const remote = readMeta();
+    if (
+      remote &&
+      remote.writerId &&
+      remote.writerId !== writerId &&
+      Number(remote.revision) > status.revision
+    ) {
+      const conflict = {
+        type: "stale-window",
+        remoteRevision: Number(remote.revision),
+        localRevision: status.revision,
+        remoteSavedAt: remote.savedAt || null,
+      };
+      status.conflict = conflict;
+      status.local = {
+        ok: false,
+        savedAt: status.local.savedAt,
+        error: "stale-window",
+        bytes: json.length,
+      };
+      updateStatusMeta();
+      emitStatus();
+      return {
+        ok: false,
+        savedAt: status.local.savedAt,
+        error: "stale-window",
+        conflict,
+        revision: status.revision,
+      };
+    }
+
     try {
       localStorage.setItem(config.storageKey, json);
       const readBack = localStorage.getItem(config.storageKey);
@@ -291,7 +345,20 @@
         bytes: json.length,
       };
       status.source = "local";
+      status.conflict = null;
       status.revision += 1;
+      try {
+        localStorage.setItem(
+          metaKey(),
+          JSON.stringify({
+            revision: status.revision,
+            savedAt,
+            writerId,
+          })
+        );
+      } catch (metaError) {
+        // The journal itself is verified; revision metadata is best-effort.
+      }
       updateStatusMeta();
       emitStatus();
       return { ok: true, savedAt, error: null, revision: status.revision };
@@ -387,10 +454,13 @@
     }
 
     const result = saveLocal(json);
-    // Even when localStorage fails, the mirror and the external backup
-    // still receive the current state.
-    queueMirror(json, reason);
-    scheduleBackup(state, reason);
+    // A stale window must not overwrite the newer mirror or external backup.
+    if (result.error !== "stale-window") {
+      // Even when localStorage fails, the mirror and the external backup
+      // still receive the current state.
+      queueMirror(json, reason);
+      scheduleBackup(state, reason);
+    }
     return result;
   }
 
@@ -987,6 +1057,7 @@
 
     try {
       localStorage.removeItem(config.storageKey);
+      localStorage.removeItem(metaKey());
       config.legacyKeys.forEach((key) => {
         try {
           localStorage.removeItem(key);

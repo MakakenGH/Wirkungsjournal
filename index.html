@@ -1545,6 +1545,11 @@
       <button type="button" class="btn btn-outline btn-sm" id="btnSetupBackupBanner">Sicherungsordner wählen</button>
     </div>
 
+    <div class="pwa-update-banner hidden" id="storageConflictBanner" role="alert" aria-live="assertive" style="background:#fef2f2; border-color:#fecaca; color:#7f1d1d;">
+      <span>⚠️ Die Daten wurden in einem anderen Fenster geändert. Dieses Fenster ist nicht mehr aktuell.</span>
+      <button type="button" class="btn btn-outline btn-sm" id="btnReloadStaleWindow">Neu laden</button>
+    </div>
+
     <!-- ======================================================================
          TAB 1: SCHNELLERFASSUNG
          ====================================================================== -->
@@ -2923,7 +2928,9 @@
       } else if (result && result.error) {
         badge.textContent = "⚠️ Nicht gespeichert";
         badge.classList.add("is-error");
-        badge.title = result.error;
+        badge.title = result.error === "stale-window"
+          ? "Die Daten wurden in einem anderen Fenster geändert. Bitte dieses Fenster neu laden."
+          : result.error;
       } else if (storageRecoveryPending) {
         badge.textContent = "⚠️ Speicherstand prüfen";
         badge.classList.add("is-warning");
@@ -2988,6 +2995,14 @@
 
     function hideStorageRecovery() {
       document.getElementById("storageRecoveryPanel")?.classList.add("hidden");
+    }
+
+    function showStorageConflict(message) {
+      const banner = document.getElementById("storageConflictBanner");
+      if (!banner) return;
+      const text = banner.querySelector("span");
+      if (message && text) text.textContent = message;
+      banner.classList.remove("hidden");
     }
 
     function updateStorageStatusUi() {
@@ -3471,6 +3486,9 @@
 
       const result = JournalStorage.save(state, reason);
       updateSaveBadge(result);
+      if (result && result.error === "stale-window") {
+        showStorageConflict("⚠️ Die Daten wurden in einem anderen Fenster geändert. Dieses Fenster ist nicht mehr aktuell.");
+      }
       updateStorageStatusUi();
       return result;
     }
@@ -5578,6 +5596,19 @@
        11. EVENT-BINDINGS & INITIALISIERUNG
        ========================================================================== */
     function bindEvents() {
+      window.addEventListener("storage", (event) => {
+        if (
+          event.key === APP_CONFIG.storageKey ||
+          event.key === APP_CONFIG.storageKey + "_meta"
+        ) {
+          showStorageConflict("⚠️ Die Daten wurden in einem anderen Fenster geändert. Dieses Fenster ist nicht mehr aktuell.");
+        }
+      });
+
+      document.getElementById("btnReloadStaleWindow").addEventListener("click", () => {
+        window.location.reload();
+      });
+
       // Haupt-Navigation
       document.getElementById("mainNavTabs").addEventListener("click", (e) => {
         const tab = e.target.closest(".nav-tab");
