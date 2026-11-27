@@ -3,6 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#174e5b" />
+  <meta name="description" content="Wirkungs- und Arbeitszeitjournal für die Kinder- und Jugendarbeit – lokal, offline und ohne Server." />
+  <meta name="robots" content="noindex" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Wirkungsjournal" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icons/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
   <title>Wirkungs- &amp; Arbeitszeitjournal – Kinder- und Jugendarbeit</title>
   <style>
     /* ==========================================================================
@@ -110,12 +119,62 @@
       color: #eef7f5;
     }
 
+    .header-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 0.5rem;
+    }
+
     .save-badge {
       font-size: 0.78rem;
       background: rgba(255, 255, 255, 0.15);
       padding: 0.35rem 0.75rem;
       border-radius: 999px;
       color: #e2f1ee;
+    }
+
+    .save-badge.is-warning {
+      background: #fef3c7;
+      color: #7c2d12;
+    }
+
+    .save-badge.is-error {
+      background: #fee2e2;
+      color: #7f1d1d;
+    }
+
+    .header-install-btn {
+      border-color: rgba(255, 255, 255, 0.45);
+      background: rgba(255, 255, 255, 0.12);
+      color: #ffffff;
+    }
+
+    .header-install-btn:hover {
+      background: rgba(255, 255, 255, 0.22);
+      border-color: rgba(255, 255, 255, 0.7);
+    }
+
+    .pwa-update-banner {
+      max-width: 1280px;
+      margin: 0.75rem auto 0;
+      padding: 0.6rem 0.9rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.65rem;
+      background: var(--accent-soft);
+      border: 1px solid #fcd34d;
+      border-radius: var(--radius-sm);
+      color: #7c2d12;
+      font-size: 0.86rem;
+      font-weight: 600;
+    }
+
+    .pwa-update-banner.hidden {
+      display: none !important;
     }
 
     .nav-bar {
@@ -1435,10 +1494,18 @@
         </div>
       </div>
       <div class="header-actions">
+        <button type="button" class="btn btn-outline btn-sm header-install-btn hidden" id="btnInstallApp">
+          📲 App installieren
+        </button>
         <span class="save-badge" id="saveStatusBadge">✓ Lokal gespeichert</span>
       </div>
     </div>
   </header>
+
+  <div class="pwa-update-banner hidden" id="pwaUpdateBanner" role="status" aria-live="polite">
+    <span>🔄 Eine neue Version des Journals ist verfügbar.</span>
+    <button type="button" class="btn btn-outline btn-sm" id="btnApplyUpdate">Jetzt aktualisieren</button>
+  </div>
 
   <!-- ========================================================================
        NAVIGATION TABS
@@ -2312,6 +2379,7 @@
   <div class="toast" id="toastEl" role="status" aria-live="polite"></div>
 
   <!-- JAVASCRIPT -->
+  <script src="./pwa.js"></script>
   <script>
     /* ==========================================================================
        1. KONFIGURATION & KONSTANTEN
@@ -5920,8 +5988,37 @@
       });
     }
 
+    function initPwaUi() {
+      const installBtn = document.getElementById("btnInstallApp");
+      const updateBanner = document.getElementById("pwaUpdateBanner");
+      const applyUpdateBtn = document.getElementById("btnApplyUpdate");
+
+      const syncInstallState = () => {
+        if (!installBtn || !window.Pwa) return;
+        installBtn.classList.toggle("hidden", !window.Pwa.canInstall());
+      };
+
+      if (window.Pwa) {
+        window.Pwa.onUpdateAvailable(() => {
+          if (updateBanner) updateBanner.classList.remove("hidden");
+        });
+        installBtn?.addEventListener("click", async () => {
+          await window.Pwa.promptInstall();
+          syncInstallState();
+        });
+      }
+
+      applyUpdateBtn?.addEventListener("click", () => {
+        window.Pwa?.applyUpdate();
+      });
+
+      window.addEventListener("pwa-install-state", syncInstallState);
+      syncInstallState();
+    }
+
     function init() {
       try {
+        initPwaUi();
         loadState();
         const today = getTodayStr();
         uiState.focusDate = today;

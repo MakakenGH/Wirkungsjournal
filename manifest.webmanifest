@@ -1,0 +1,40 @@
+{
+  "id": "./",
+  "name": "Wirkungs- & Arbeitszeitjournal",
+  "short_name": "Wirkungsjournal",
+  "description": "Wirkungs- und Arbeitszeitjournal für die Kinder- und Jugendarbeit – lokal, offline und ohne Server.",
+  "lang": "de",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#f3f6f5",
+  "theme_color": "#174e5b",
+  "categories": ["productivity", "education"],
+  "prefer_related_applications": false,
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
