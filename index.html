@@ -3325,6 +3325,30 @@
       document.getElementById("restoreBackupModal")?.classList.remove("open");
     }
 
+    async function createPreActionBackup(reason) {
+      let local = false;
+      let external = false;
+      let localError = null;
+      try {
+        await JournalStorage.preserveSnapshot(state, reason);
+        local = true;
+      } catch (err) {
+        localError = err.message || String(err);
+      }
+      const backupStatus = JournalStorage.getStatus().backup;
+      if (backupStatus.configured && backupStatus.permission === "granted") {
+        const result = await JournalStorage.writeBackup(state, reason);
+        external = Boolean(result && result.ok);
+      }
+      return {
+        ok: local || external,
+        local,
+        external,
+        localError,
+        empty: state.entries.length === 0 && state.events.length === 0,
+      };
+    }
+
     function restoreSelectedBackup(kind, id) {
       const doRestore = async (allowChecksumMismatch = false) => {
         try {
@@ -3338,10 +3362,10 @@
           const previousState = JSON.parse(JSON.stringify(state));
           const previousFirstRun = firstRunGatePending;
           const previousRecovery = storageRecoveryPending;
-          await JournalStorage.preserveSnapshot(state, "pre-restore");
-          const backupStatus = JournalStorage.getStatus().backup;
-          if (backupStatus.configured && backupStatus.permission === "granted") {
-            await JournalStorage.writeBackup(state, "pre-restore");
+          const preRestore = await createPreActionBackup("pre-restore");
+          if (!preRestore.ok && !preRestore.empty) {
+            showToast("⚠️ Es konnte keine Sicherung des aktuellen Standes angelegt werden. Wiederherstellung abgebrochen.");
+            return;
           }
           state = normalizeStateSnapshot(result.state);
           storageRecoveryPending = false;
@@ -3517,10 +3541,10 @@
             const previousState = JSON.parse(JSON.stringify(state));
             const previousFirstRun = firstRunGatePending;
             const previousRecovery = storageRecoveryPending;
-            await JournalStorage.preserveSnapshot(state, "pre-import");
-            const backupStatus = JournalStorage.getStatus().backup;
-            if (backupStatus.configured && backupStatus.permission === "granted") {
-              await JournalStorage.writeBackup(state, "pre-import");
+            const preImport = await createPreActionBackup("pre-import");
+            if (!preImport.ok && !preImport.empty) {
+              showToast("⚠️ Es konnte keine Sicherung des aktuellen Standes angelegt werden. Import abgebrochen.");
+              return;
             }
             state = normalizeStateSnapshot(parsed.state);
             storageRecoveryPending = false;
