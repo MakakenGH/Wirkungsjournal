@@ -105,6 +105,8 @@ def test_tab_click_updates_hash(page):
 
 
 def test_print_uses_window_print(page):
+    page.locator('.nav-tab[data-tab="report"]').click()
+    page.locator("#supervisorNotesInput").fill("Wichtige Notiz für den Ausdruck")
     page.evaluate(
         """() => {
             window.__printCalled = false;
@@ -116,6 +118,7 @@ def test_print_uses_window_print(page):
     page.evaluate("handlePrintReport()")
     assert page.evaluate("window.__printCalled") is True
     assert page.evaluate("window.__openCalled") is False
+    assert "Wichtige Notiz für den Ausdruck" in page.locator("#supervisorNotesPrint").inner_text()
 
 
 def test_offline_badge_reacts_to_network(page, context):

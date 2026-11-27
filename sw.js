@@ -1,5 +1,5 @@
 /* Wirkungsjournal offline app shell. Bump CACHE_NAME on every release. */
-const CACHE_NAME = "wirkungsjournal-shell-v8";
+const CACHE_NAME = "wirkungsjournal-shell-v9";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -50,6 +50,12 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     event.respondWith(
       (async () => {
+        // The cached shell is versioned with CACHE_NAME, so a page never mixes
+        // a new HTML file with old storage/pwa scripts. Updates activate through
+        // the in-app update prompt, which reloads into the new cache.
+        const cached =
+          (await caches.match("./index.html")) || (await caches.match("./"));
+        if (cached) return cached;
         try {
           const response = await fetch(request);
           if (response.ok) {
@@ -58,15 +64,10 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         } catch (error) {
-          const cached =
-            (await caches.match("./index.html")) || (await caches.match("./"));
-          return (
-            cached ||
-            new Response("Die App ist offline und noch nicht vollständig geladen.", {
-              status: 503,
-              headers: { "Content-Type": "text/plain; charset=utf-8" },
-            })
-          );
+          return new Response("Die App ist offline und noch nicht vollständig geladen.", {
+            status: 503,
+            headers: { "Content-Type": "text/plain; charset=utf-8" },
+          });
         }
       })()
     );

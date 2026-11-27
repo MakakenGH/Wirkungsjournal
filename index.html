@@ -5048,6 +5048,10 @@
       }
 
       document.getElementById("supervisorNotesInput").value = state.supervisorNotes || "";
+      const printNotes = document.getElementById("supervisorNotesPrint");
+      if (printNotes) {
+        printNotes.textContent = (state.supervisorNotes || "").trim() || "Keine Gesprächsnotizen hinterlegt.";
+      }
     }
 
     function handlePrintReport() {
@@ -5631,6 +5635,14 @@
         const tab = getTabFromHash();
         if (tab && tab !== uiState.activeTab) {
           switchTab(tab, { updateHash: false });
+        }
+      });
+
+      window.addEventListener("beforeprint", () => {
+        const notes = document.getElementById("supervisorNotesInput");
+        const printNotes = document.getElementById("supervisorNotesPrint");
+        if (notes && printNotes) {
+          printNotes.textContent = notes.value.trim() || "Keine Gesprächsnotizen hinterlegt.";
         }
       });
 

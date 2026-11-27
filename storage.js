@@ -753,12 +753,10 @@
   }
 
   function backupFileName(reason, date) {
-    const day = date.toISOString().slice(0, 10);
-    const stamp = date
-      .toISOString()
-      .replace(/[:.]/g, "-")
-      .replace("T", "_")
-      .slice(0, 19);
+    const pad = (value) => String(value).padStart(2, "0");
+    const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+    const stamp =
+      `${day}_${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`;
     const safeReason = String(reason || "manual")
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "-")
