@@ -17,6 +17,47 @@
   "launch_handler": {
     "client_mode": "focus-existing"
   },
+  "shortcuts": [
+    {
+      "name": "Schnellerfassung",
+      "short_name": "Erfassen",
+      "description": "Einen Zeitblock erfassen",
+      "url": "./#capture",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Auswertung",
+      "short_name": "Auswertung",
+      "description": "Auswertung und Export öffnen",
+      "url": "./#report",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Einstellungen",
+      "short_name": "Einstellungen",
+      "description": "Sicherung und Module einstellen",
+      "url": "./#settings",
+      "icons": [
+        {
+          "src": "icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ],
   "icons": [
     {
       "src": "icons/icon-192.png",

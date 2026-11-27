@@ -1431,6 +1431,10 @@
       display: none;
     }
 
+    .print-only-notes {
+      display: none;
+    }
+
     @media print {
       body {
         background: #ffffff !important;
@@ -1476,6 +1480,17 @@
         border: 1px solid #cbd5e1 !important;
         min-height: 50px !important;
       }
+      #supervisorNotesInput {
+        display: none !important;
+      }
+      .print-only-notes {
+        display: block !important;
+        white-space: pre-wrap;
+        font-size: 0.95rem;
+        line-height: 1.5;
+        padding: 0.4rem 0;
+        color: #1e293b;
+      }
     }
   </style>
 </head>
@@ -1494,6 +1509,7 @@
         </div>
       </div>
       <div class="header-actions">
+        <span class="save-badge hidden" id="offlineBadge" style="background:#fef3c7; color:#7c2d12;">📴 Offline</span>
         <button type="button" class="btn btn-outline btn-sm header-install-btn hidden" id="btnInstallApp">
           📲 App installieren
         </button>
@@ -2090,6 +2106,7 @@
           <h3 class="card-title">📝 Reflexionsnotizen &amp; Themen für das Vorgesetztengespräch</h3>
         </div>
         <textarea id="supervisorNotesInput" placeholder="Was lief besonders wirksam (grüne Hebel)? Wo verdrängen Orga/Supportaufgaben die Arbeit mit jungen Menschen? Was möchten wir bewusst weglassen oder nachjustieren?"></textarea>
+        <div id="supervisorNotesPrint" class="print-only-notes"></div>
       </div>
     </section>
 
@@ -2183,6 +2200,21 @@
           </button>
         </div>
         <div id="storageStatusDetails"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">📲 App-Installation &amp; Updates</h2>
+        </div>
+        <p id="pwaInstallStatus" style="font-size:0.88rem; color:var(--text-muted); margin-bottom:0.75rem;"></p>
+        <div style="display:flex; flex-wrap:wrap; gap:0.5rem;">
+          <button type="button" class="btn btn-secondary" id="btnInstallAppSettings">
+            📲 App installieren
+          </button>
+          <button type="button" class="btn btn-outline" id="btnCheckForUpdates">
+            🔄 Nach Updates suchen
+          </button>
+        </div>
       </div>
 
       <div class="card">
@@ -3526,7 +3558,7 @@
     /* ==========================================================================
        4. TAB-NAVIGATION & MODUS-STEUERUNG
        ========================================================================== */
-    function switchTab(tabName) {
+    function switchTab(tabName, options = {}) {
       uiState.activeTab = tabName;
       document.querySelectorAll(".nav-tab").forEach(tab => {
         tab.classList.toggle("active", tab.dataset.tab === tabName);
@@ -3535,10 +3567,19 @@
         panel.classList.toggle("active", panel.id === `tab-${tabName}`);
       });
 
+      if (options.updateHash !== false && window.location.hash !== `#${tabName}`) {
+        history.replaceState(null, "", `#${tabName}`);
+      }
+
       if (tabName === "capture") renderPeriodJournal();
       else if (tabName === "impact") renderImpactTab();
       else if (tabName === "report") renderReportTab();
       else if (tabName === "settings") renderSettingsTab();
+    }
+
+    function getTabFromHash() {
+      const tab = String(window.location.hash || "").replace(/^#/, "");
+      return ["capture", "impact", "report", "settings"].includes(tab) ? tab : null;
     }
 
     function setCaptureMode(mode) {
@@ -5013,36 +5054,13 @@
       const notesEl = document.getElementById("supervisorNotesInput");
       if (notesEl) {
         state.supervisorNotes = notesEl.value;
-        saveState();
+        saveState("print");
       }
-      const reportSection = document.getElementById("tab-report");
-      if (!reportSection) return;
-
-      const clone = reportSection.cloneNode(true);
-      clone.querySelectorAll(".no-print").forEach(el => el.remove());
-
-      const clonedNotes = clone.querySelector("#supervisorNotesInput");
-      if (clonedNotes) {
-        const noteText = (state.supervisorNotes || "").trim();
-        const p = document.createElement("div");
-        p.style.cssText = "white-space:pre-wrap; font-size:0.95rem; line-height:1.5; padding:0.4rem 0; color:#1e293b;";
-        p.textContent = noteText || "Keine Gesprächsnotizen hinterlegt.";
-        clonedNotes.replaceWith(p);
+      const printNotes = document.getElementById("supervisorNotesPrint");
+      if (printNotes) {
+        printNotes.textContent = (state.supervisorNotes || "").trim() || "Keine Gesprächsnotizen hinterlegt.";
       }
-
-      const styleTags = Array.from(document.querySelectorAll("style")).map(s => s.outerHTML).join("\n");
-      const printWin = window.open("", "_blank", "width=1024,height=820");
-      if (printWin) {
-        printWin.document.open();
-        printWin.document.write(`<!DOCTYPE html><html lang="de"><head><meta charset="UTF-8"><title>Gesprächs-Handout</title>${styleTags}<style>.print-only-header{display:block!important;}</style></head><body style="padding:1.5rem; background:#fff;">${clone.innerHTML}</body></html>`);
-        printWin.document.close();
-        setTimeout(() => {
-          printWin.focus();
-          printWin.print();
-        }, 300);
-      } else {
-        window.print();
-      }
+      window.print();
     }
 
     function exportCSV() {
@@ -5607,6 +5625,13 @@
 
       document.getElementById("btnReloadStaleWindow").addEventListener("click", () => {
         window.location.reload();
+      });
+
+      window.addEventListener("hashchange", () => {
+        const tab = getTabFromHash();
+        if (tab && tab !== uiState.activeTab) {
+          switchTab(tab, { updateHash: false });
+        }
       });
 
       // Haupt-Navigation
@@ -6651,13 +6676,45 @@
         installBtn.classList.toggle("hidden", !window.Pwa.canInstall());
       };
 
+      const installStatus = document.getElementById("pwaInstallStatus");
+      const installSettingsBtn = document.getElementById("btnInstallAppSettings");
+      const checkUpdatesBtn = document.getElementById("btnCheckForUpdates");
+
+      const syncPwaDetails = () => {
+        if (!window.Pwa) return;
+        const standalone = window.Pwa.isStandalone();
+        const installable = window.Pwa.canInstall();
+        if (installStatus) {
+          installStatus.textContent = standalone
+            ? "Die App ist installiert und läuft im eigenen Fenster."
+            : (installable
+              ? "Die App kann als Windows-App installiert werden. Danach erscheint sie im Startmenü und lässt sich an die Taskleiste anheften."
+              : "Im Browser geöffnet. Du kannst die App über das Edge-Menü „Apps → Diese Website als App installieren“ installieren.");
+        }
+        installSettingsBtn?.classList.toggle("hidden", standalone || !installable);
+        syncInstallState();
+      };
+
       if (window.Pwa) {
         window.Pwa.onUpdateAvailable(() => {
           if (updateBanner) updateBanner.classList.remove("hidden");
+          if (installStatus) {
+            installStatus.textContent = "Eine neue Version ist verfügbar. Aktualisiere die App über den Hinweis oben.";
+          }
         });
         installBtn?.addEventListener("click", async () => {
           await window.Pwa.promptInstall();
-          syncInstallState();
+          syncPwaDetails();
+        });
+        installSettingsBtn?.addEventListener("click", async () => {
+          await window.Pwa.promptInstall();
+          syncPwaDetails();
+        });
+        checkUpdatesBtn?.addEventListener("click", async () => {
+          const checked = await window.Pwa.checkForUpdates();
+          showToast(checked
+            ? "Update-Prüfung gestartet"
+            : "Update-Prüfung ist derzeit nicht möglich");
         });
       }
 
@@ -6665,8 +6722,19 @@
         window.Pwa?.applyUpdate();
       });
 
-      window.addEventListener("pwa-install-state", syncInstallState);
-      syncInstallState();
+      const offlineBadge = document.getElementById("offlineBadge");
+      const syncOnlineState = (event) => {
+        const offline = event
+          ? event.type === "offline"
+          : navigator.onLine === false;
+        offlineBadge?.classList.toggle("hidden", !offline);
+      };
+      window.addEventListener("online", syncOnlineState);
+      window.addEventListener("offline", syncOnlineState);
+      syncOnlineState();
+
+      window.addEventListener("pwa-install-state", syncPwaDetails);
+      syncPwaDetails();
     }
 
     async function init() {
@@ -6711,6 +6779,11 @@
         updateQualiPreview();
         renderArchiveSelect();
         renderPeriodJournal();
+
+        const initialTab = getTabFromHash();
+        if (initialTab && initialTab !== "capture") {
+          switchTab(initialTab, { updateHash: false });
+        }
       } catch (err) {
         console.error("Initialisierungsfehler:", err);
       } finally {

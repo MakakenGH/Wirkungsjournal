@@ -62,6 +62,17 @@
     worker.postMessage({ type: "SKIP_WAITING" });
   }
 
+  async function checkForUpdates() {
+    if (!state.registration) return false;
+    try {
+      await state.registration.update();
+      return true;
+    } catch (error) {
+      console.warn("Update-Prüfung fehlgeschlagen:", error);
+      return false;
+    }
+  }
+
   async function register() {
     if (!("serviceWorker" in navigator)) return null;
     if (!/^https?:$/.test(window.location.protocol)) return null;
@@ -123,6 +134,7 @@
     promptInstall,
     onUpdateAvailable,
     applyUpdate,
+    checkForUpdates,
   };
 
   window.addEventListener("DOMContentLoaded", () => {

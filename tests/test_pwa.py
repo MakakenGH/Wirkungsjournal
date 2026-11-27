@@ -73,6 +73,58 @@ def test_service_worker_registers(page):
     assert active
 
 
+def test_install_settings_ui_exists(page):
+    assert page.locator("#pwaInstallStatus").count() == 1
+    assert page.locator("#btnInstallAppSettings").count() == 1
+    assert page.locator("#btnCheckForUpdates").count() == 1
+    assert page.evaluate("typeof Pwa.checkForUpdates") == "function"
+
+
+def test_manifest_has_tab_shortcuts(page):
+    manifest = page.evaluate(
+        """async () => {
+            const link = document.querySelector('link[rel="manifest"]');
+            return await (await fetch(link.href)).json();
+        }"""
+    )
+    urls = {shortcut["url"] for shortcut in manifest.get("shortcuts", [])}
+    assert "./#capture" in urls
+    assert "./#report" in urls
+    assert "./#settings" in urls
+
+
+def test_hash_routing_opens_report_tab(page, app_server):
+    page.goto(f"{app_server}/index.html#report", wait_until="domcontentloaded")
+    page.wait_for_selector("#tab-report.active")
+    assert page.evaluate("location.hash") == "#report"
+
+
+def test_tab_click_updates_hash(page):
+    page.locator('.nav-tab[data-tab="settings"]').click()
+    assert page.evaluate("location.hash") == "#settings"
+
+
+def test_print_uses_window_print(page):
+    page.evaluate(
+        """() => {
+            window.__printCalled = false;
+            window.__openCalled = false;
+            window.print = () => { window.__printCalled = true; };
+            window.open = () => { window.__openCalled = true; return null; };
+        }"""
+    )
+    page.evaluate("handlePrintReport()")
+    assert page.evaluate("window.__printCalled") is True
+    assert page.evaluate("window.__openCalled") is False
+
+
+def test_offline_badge_reacts_to_network(page, context):
+    page.evaluate("window.dispatchEvent(new Event('offline'))")
+    assert page.locator("#offlineBadge").is_visible()
+    page.evaluate("window.dispatchEvent(new Event('online'))")
+    assert not page.locator("#offlineBadge").is_visible()
+
+
 @pytest.mark.slow
 def test_offline_reload_loads_app_shell(page, context, app_server):
     ready = page.evaluate(
