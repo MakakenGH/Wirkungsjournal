@@ -50,6 +50,7 @@ Jede Sicherung enthält den Journalstand plus einen `__meta`-Block mit Formatver
 - **Keine Verschlüsselung:** Die JSON-Dateien sind lesbar. Wähle einen geschützten lokalen Ordner; nutze Windows BitLocker; lege sie nicht in einen öffentlichen Cloud-Ordner.
 - **Keine Garantie gegen alle Ereignisse:** Wenn Browserdaten gelöscht werden, der Sicherungsordner fehlt und keine JSON-Datei existiert, sind die Daten verloren. Das ist die bewusste Grenze einer PWA.
 - **Zurücksetzen entfernt auch Quarantäne-Kopien:** Beim ausdrücklichen „Alle Daten löschen“ werden beschädigte Rohkopien mit entfernt. Der alte Stand liegt dann nur in der zuvor angelegten lokalen/externen Sicherung.
+- **Zurücksetzen entfernt den alten v4-Schlüssel:** Damit nach einem Reset keine alten Daten erneut importiert werden. Die vorher angelegte Sicherung bleibt der Weg zurück.
 - **URL-Stabilität:** Ein neuer Hostname oder ein umbenanntes Repository ist für den Browser ein neuer Speicherort. Die externe Sicherung kann den Stand wiederherstellen, aber die URL sollte stabil bleiben.
 - **Mehrere Fenster:** Die App erkennt Änderungen aus einem anderen Fenster und verweigert das Überschreiben eines neueren Standes. Das ältere Fenster muss neu geladen werden.
 

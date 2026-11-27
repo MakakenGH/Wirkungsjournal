@@ -83,6 +83,51 @@ def test_first_run_connect_does_not_overwrite_existing_latest(fresh_page):
     assert fresh_page.evaluate("firstRunGatePending") is True
 
 
+def test_import_from_first_run_gate_works(fresh_page):
+    imported = legacy_state(
+        fresh_page.evaluate("toDateStr(new Date())"),
+        "Import aus Startauswahl",
+    )
+    fresh_page.locator("#inputImportJson").set_input_files(
+        {
+            "name": "legacy.json",
+            "mimeType": "application/json",
+            "buffer": json.dumps(imported).encode("utf-8"),
+        }
+    )
+    fresh_page.locator("#confirmModal.open").wait_for()
+    fresh_page.locator("#btnConfirmOk").click()
+    fresh_page.wait_for_timeout(800)
+
+    assert not fresh_page.locator("#firstRunModal.open").is_visible()
+    assert "Import aus Startauswahl" in fresh_page.locator("#entriesListContainer").inner_text()
+    assert fresh_page.evaluate("localStorage.getItem('kja_wirkungsjournal_v5')")
+
+
+def test_restore_from_first_run_gate_works(fresh_page):
+    fresh_page.evaluate(FAKE_FS_JS)
+    fresh_page.evaluate(
+        """async (state) => {
+            const dir = await window.__fakeFs.getDirectoryHandle('Wirkungsjournal-Backups', { create: true });
+            const handle = await dir.getFileHandle('Wirkungsjournal-latest.json', { create: true });
+            const writable = await handle.createWritable();
+            await writable.write(JSON.stringify(state));
+            await writable.close();
+            await JournalStorage.setupBackupFolder();
+        }""",
+        TEST_STATE,
+    )
+    fresh_page.evaluate("async () => connectBackupForRecovery()")
+    fresh_page.locator("#restoreBackupModal.open").wait_for()
+    fresh_page.locator('[data-restore-kind="external"]').first.click()
+    fresh_page.locator("#confirmModal.open").wait_for()
+    fresh_page.locator("#btnConfirmOk").click()
+    fresh_page.wait_for_timeout(1000)
+
+    assert not fresh_page.locator("#firstRunModal.open").is_visible()
+    assert "Sicherungsmaßnahme" in fresh_page.locator("#entriesListContainer").inner_text()
+
+
 def test_corrupt_v5_prefers_newer_mirror_over_legacy_v4(page):
     add_single_entry(page, "NEUER Spiegelstand")
     page.wait_for_function(

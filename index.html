@@ -3345,6 +3345,7 @@
           }
           state = normalizeStateSnapshot(result.state);
           storageRecoveryPending = false;
+          firstRunGatePending = false;
           const saveResult = await saveState("restore");
           if (!saveResult || !saveResult.ok) {
             state = previousState;
@@ -3523,6 +3524,7 @@
             }
             state = normalizeStateSnapshot(parsed.state);
             storageRecoveryPending = false;
+            firstRunGatePending = false;
             const saveResult = await saveState("import");
             if (!saveResult || !saveResult.ok) {
               state = previousState;
