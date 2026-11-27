@@ -1532,6 +1532,14 @@
        ======================================================================== -->
   <main class="container">
 
+    <div class="card hidden" id="storageRecoveryPanel" role="alert" aria-live="assertive" style="border-left:4px solid var(--accent); background:#fffbeb;">
+      <div class="card-header" style="border-bottom-color:#fde68a;">
+        <h2 class="card-title" style="color:#92400e;">⚠️ Speicherstand prüfen</h2>
+      </div>
+      <p id="storageRecoveryMessage" style="font-size:0.9rem; color:#78350f; margin-bottom:0.75rem;"></p>
+      <div id="storageRecoveryActions" style="display:flex; flex-wrap:wrap; gap:0.5rem;"></div>
+    </div>
+
     <!-- ======================================================================
          TAB 1: SCHNELLERFASSUNG
          ====================================================================== -->
@@ -2137,6 +2145,16 @@
 
       <div class="card">
         <div class="card-header">
+          <h2 class="card-title">🛡️ Speicherstatus</h2>
+          <button type="button" class="btn btn-outline btn-sm" id="btnRequestPersist">
+            Speicher dauerhaft machen
+          </button>
+        </div>
+        <div id="storageStatusDetails"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
           <h2 class="card-title">💬 Schnell-Notizen anpassen</h2>
           <button type="button" class="btn btn-outline btn-sm" id="btnResetQuickNotes">
             ↺ Standardwerte wiederherstellen
@@ -2379,6 +2397,7 @@
   <div class="toast" id="toastEl" role="status" aria-live="polite"></div>
 
   <!-- JAVASCRIPT -->
+  <script src="./storage.js"></script>
   <script src="./pwa.js"></script>
   <script>
     /* ==========================================================================
@@ -2403,7 +2422,9 @@
     ];
 
     const APP_CONFIG = {
-      storageKey: "kja_wirkungsjournal_v4",
+      storageKey: "kja_wirkungsjournal_v5",
+      legacyStorageKeys: ["kja_wirkungsjournal_v4"],
+      appVersion: "1.0.0",
       meta: {
         vision: "„Junge Menschen stärken – dort, wo sie sind.“",
         fullTimeWeeklyHours: 39.5,
@@ -2805,11 +2826,152 @@
       };
     }
 
-    function loadState() {
+    let storageRecoveryPending = false;
+
+    function formatSavedTime(iso) {
+      if (!iso) return "";
       try {
-        const raw = localStorage.getItem(APP_CONFIG.storageKey);
-        if (!raw) return;
-        const parsed = JSON.parse(raw);
+        return new Date(iso).toLocaleTimeString("de-DE", {
+          hour: "2-digit",
+          minute: "2-digit"
+        });
+      } catch (err) {
+        return "";
+      }
+    }
+
+    function formatBytes(bytes) {
+      const value = Number(bytes) || 0;
+      if (value < 1024) return `${value} B`;
+      if (value < 1024 * 1024) return `${(value / 1024).toFixed(1).replace(".", ",")} KB`;
+      return `${(value / (1024 * 1024)).toFixed(1).replace(".", ",")} MB`;
+    }
+
+    function updateSaveBadge(result) {
+      const badge = document.getElementById("saveStatusBadge");
+      if (!badge) return;
+      badge.classList.remove("is-warning", "is-error");
+      if (result && result.ok) {
+        badge.textContent = result.loaded
+          ? "✓ Lokal geladen"
+          : `✓ Gespeichert · ${formatSavedTime(result.savedAt)}`;
+        badge.title = "Alle Änderungen wurden lokal verifiziert gespeichert.";
+      } else if (result && result.error) {
+        badge.textContent = "⚠️ Nicht gespeichert";
+        badge.classList.add("is-error");
+        badge.title = result.error;
+      } else if (storageRecoveryPending) {
+        badge.textContent = "⚠️ Speicherstand prüfen";
+        badge.classList.add("is-warning");
+        badge.title = "Der Speicherstand muss zuerst geprüft oder wiederhergestellt werden.";
+      } else {
+        badge.textContent = "Bereit";
+        badge.title = "Noch keine Änderungen gespeichert.";
+      }
+    }
+
+    function showStorageRecovery(message, options = {}) {
+      const panel = document.getElementById("storageRecoveryPanel");
+      const messageEl = document.getElementById("storageRecoveryMessage");
+      const actions = document.getElementById("storageRecoveryActions");
+      if (!panel || !messageEl || !actions) return;
+      panel.classList.remove("hidden");
+      messageEl.textContent = message;
+      actions.innerHTML = "";
+
+      if (options.blocking) {
+        const resetBtn = document.createElement("button");
+        resetBtn.type = "button";
+        resetBtn.className = "btn btn-outline btn-sm";
+        resetBtn.textContent = "Trotzdem mit leerem Journal starten";
+        resetBtn.addEventListener("click", () => {
+          showConfirmDialog(
+            "Leeres Journal starten?",
+            "Der beschädigte Speicherstand wurde gesichert. Wenn du fortfährst, wird ein neues Journal angelegt. Importiere besser zuerst dein JSON-Backup.",
+            () => {
+              storageRecoveryPending = false;
+              hideStorageRecovery();
+              saveState("start-after-corrupt");
+            }
+          );
+        });
+        actions.appendChild(resetBtn);
+      } else {
+        const dismissBtn = document.createElement("button");
+        dismissBtn.type = "button";
+        dismissBtn.className = "btn btn-outline btn-sm";
+        dismissBtn.textContent = "Hinweis schließen";
+        dismissBtn.addEventListener("click", hideStorageRecovery);
+        actions.appendChild(dismissBtn);
+      }
+    }
+
+    function hideStorageRecovery() {
+      document.getElementById("storageRecoveryPanel")?.classList.add("hidden");
+    }
+
+    function updateStorageStatusUi() {
+      const details = document.getElementById("storageStatusDetails");
+      if (!details || !window.JournalStorage) return;
+      const s = JournalStorage.getStatus();
+      const localState = s.local.ok
+        ? (s.local.savedAt ? `✓ Gespeichert · ${formatSavedTime(s.local.savedAt)}` : "✓ Bereit")
+        : `⚠️ Fehler: ${escapeHtml(s.local.error || "unbekannt")}`;
+      const mirrorState = s.mirror.ok
+        ? (s.mirror.savedAt ? `✓ ${formatSavedTime(s.mirror.savedAt)}` : "✓ Bereit")
+        : `⚠️ ${escapeHtml(s.mirror.error || "Fehler")}`;
+      const persistentState = !s.persistent.supported
+        ? "Nicht verfügbar"
+        : (s.persistent.granted ? "✓ Dauerhaft" : "⚠️ Nicht dauerhaft");
+      const quotaState = s.quota.quota
+        ? `${formatBytes(s.quota.usage)} von ${formatBytes(s.quota.quota)}`
+        : "Unbekannt";
+      const backupState = s.backup && s.backup.configured
+        ? `${escapeHtml(s.backup.folderName || "Ordner gewählt")} · ${s.backup.lastSuccessAt ? formatSavedTime(s.backup.lastSuccessAt) : "noch nicht gesichert"}`
+        : "Noch nicht eingerichtet";
+
+      details.innerHTML = `
+        <div style="display:grid; gap:0.35rem; font-size:0.86rem;">
+          <div><strong>Lokaler Speicher:</strong> ${localState}</div>
+          <div><strong>Interne Sicherung:</strong> ${mirrorState}</div>
+          <div><strong>Externe Sicherung:</strong> ${backupState}</div>
+          <div><strong>Dauerhafter Speicher:</strong> ${persistentState}</div>
+          <div><strong>Belegung:</strong> ${quotaState}</div>
+        </div>
+      `;
+    }
+
+    async function loadState() {
+      let loaded;
+      try {
+        loaded = await JournalStorage.loadRawState();
+      } catch (err) {
+        storageRecoveryPending = true;
+        showStorageRecovery(
+          `Der Speicher konnte nicht geprüft werden: ${err.message}`,
+          { blocking: true }
+        );
+        updateSaveBadge({ ok: false, error: err.message });
+        return;
+      }
+
+      if (!loaded.raw) {
+        const recovery = JournalStorage.getStatus().recovery;
+        if (loaded.error || recovery) {
+          storageRecoveryPending = true;
+          showStorageRecovery(
+            (recovery && recovery.message) || loaded.error || "Kein lesbarer Speicherstand gefunden.",
+            { blocking: true }
+          );
+          updateSaveBadge({ ok: false, error: "Speicherstand prüfen" });
+        } else {
+          updateSaveBadge(null);
+        }
+        return;
+      }
+
+      try {
+        const parsed = JSON.parse(loaded.raw);
         const def = createDefaultState();
 
         let migratedSchwerpunkte;
@@ -2865,19 +3027,62 @@
             ent.eventId = null;
           }
         });
+
+        storageRecoveryPending = false;
+        const recovery = JournalStorage.getStatus().recovery;
+        if (recovery) {
+          showStorageRecovery(recovery.message, { blocking: false });
+        } else {
+          hideStorageRecovery();
+        }
+
+        if (loaded.source === "legacy") {
+          saveState("migration-v4");
+          showToast("✓ Daten aus dem bisherigen Speicher übernommen");
+        } else if (loaded.source === "indexeddb") {
+          saveState("mirror-recovery");
+          showToast("✓ Daten aus der internen Sicherung wiederhergestellt");
+        } else {
+          updateSaveBadge({
+            ok: true,
+            loaded: true,
+            savedAt: JournalStorage.getStatus().local.savedAt || new Date().toISOString()
+          });
+        }
       } catch (err) {
-        console.warn("Speicherstand konnte nicht geladen werden:", err);
+        storageRecoveryPending = true;
+        showStorageRecovery(
+          `Der Speicherstand ist unlesbar: ${err.message}`,
+          { blocking: true }
+        );
+        updateSaveBadge({ ok: false, error: err.message });
       }
     }
 
-    function saveState() {
-      try {
-        localStorage.setItem(APP_CONFIG.storageKey, JSON.stringify(state));
-        const badge = document.getElementById("saveStatusBadge");
-        if (badge) badge.textContent = "✓ Lokal gespeichert";
-      } catch (err) {
-        console.warn("Speichern fehlgeschlagen:", err);
+    function saveState(reason = "edit") {
+      if (storageRecoveryPending) {
+        updateSaveBadge({
+          ok: false,
+          error: "Der Speicherstand ist gesperrt, bis die Wiederherstellung geklärt ist."
+        });
+        return { ok: false, error: "recovery-pending" };
       }
+
+      if (!window.JournalStorage) {
+        try {
+          localStorage.setItem(APP_CONFIG.storageKey, JSON.stringify(state));
+          updateSaveBadge({ ok: true, savedAt: new Date().toISOString() });
+          return { ok: true, savedAt: new Date().toISOString() };
+        } catch (err) {
+          updateSaveBadge({ ok: false, error: err.message });
+          return { ok: false, error: err.message };
+        }
+      }
+
+      const result = JournalStorage.save(state, reason);
+      updateSaveBadge(result);
+      updateStorageStatusUi();
+      return result;
     }
 
     function getContractWeeklyHours() {
@@ -5830,6 +6035,14 @@
       });
 
       // Tab 4: Einstellungen, Schwerpunkte, Schnell-Notizen & Backup
+      document.getElementById("btnRequestPersist").addEventListener("click", async () => {
+        const granted = await JournalStorage.requestPersistentStorage();
+        updateStorageStatusUi();
+        showToast(granted
+          ? "✓ Speicher ist dauerhaft geschützt"
+          : "⚠️ Dauerhafter Speicher wurde nicht gewährt");
+      });
+
       document.getElementById("cfgUserName").addEventListener("input", (e) => { state.settings.userName = e.target.value; saveState(); });
       document.getElementById("cfgRegionName").addEventListener("input", (e) => { state.settings.regionName = e.target.value; saveState(); });
 
@@ -6016,10 +6229,19 @@
       syncInstallState();
     }
 
-    function init() {
+    async function init() {
       try {
+        if (window.JournalStorage) {
+          JournalStorage.configure({
+            storageKey: APP_CONFIG.storageKey,
+            legacyKeys: APP_CONFIG.legacyStorageKeys,
+            appVersion: APP_CONFIG.appVersion
+          });
+          JournalStorage.onStatus(updateStorageStatusUi);
+          await JournalStorage.refreshEnvironment();
+        }
         initPwaUi();
-        loadState();
+        await loadState();
         const today = getTodayStr();
         uiState.focusDate = today;
         document.getElementById("entryDateInput").value = today;
