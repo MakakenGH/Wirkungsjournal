@@ -1,0 +1,8 @@
+.superpowers/
+.venv/
+dist/
+__pycache__/
+.pytest_cache/
+test-results/
+playwright-report/
+*.log
