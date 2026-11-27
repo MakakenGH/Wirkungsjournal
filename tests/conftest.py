@@ -60,11 +60,40 @@ def context(browser):
         context.close()
 
 
+def wait_app_ready(page):
+    page.wait_for_function(
+        "() => document.body.dataset.appReady === 'true'",
+        timeout=15_000,
+    )
+
+
+def start_new_journal_if_prompted(page):
+    gate = page.locator("#firstRunModal.open")
+    if gate.count():
+        page.locator("#btnFirstRunNew").click()
+        page.wait_for_function(
+            "() => !document.querySelector('#firstRunModal.open')",
+            timeout=5_000,
+        )
+
+
 @pytest.fixture
 def page(context, app_server):
     page = context.new_page()
     page.goto(f"{app_server}/index.html", wait_until="domcontentloaded")
-    page.wait_for_selector("h1")
+    page.wait_for_selector(".app-header h1")
+    wait_app_ready(page)
+    start_new_journal_if_prompted(page)
+    return page
+
+
+@pytest.fixture
+def fresh_page(context, app_server):
+    """A page that is not automatically advanced past the first-run gate."""
+    page = context.new_page()
+    page.goto(f"{app_server}/index.html", wait_until="domcontentloaded")
+    page.wait_for_selector(".app-header h1")
+    wait_app_ready(page)
     return page
 
 

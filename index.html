@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#174e5b" />
   <meta name="description" content="Wirkungs- und Arbeitszeitjournal für die Kinder- und Jugendarbeit – lokal, offline und ohne Server." />
   <meta name="robots" content="noindex" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="Wirkungsjournal" />
@@ -1445,7 +1446,9 @@
       .nav-bar,
       .no-print,
       .modal-backdrop,
-      .toast {
+      .toast,
+      .pwa-update-banner,
+      #storageRecoveryPanel {
         display: none !important;
       }
       .container {
@@ -2446,7 +2449,7 @@
   </div>
 
   <!-- MODAL 3: BESTÄTIGUNGSDIALOG -->
-  <div class="modal-backdrop" id="confirmModal" role="dialog" aria-modal="true" style="z-index:110;">
+  <div class="modal-backdrop" id="confirmModal" role="dialog" aria-modal="true" style="z-index:130;">
     <div class="modal-box" style="max-width:440px;">
       <h3 class="card-title" id="confirmTitle" style="margin-bottom:0.5rem;">Bestätigung</h3>
       <p id="confirmMessage" style="font-size:0.92rem; color:var(--text-muted); margin-bottom:1.25rem;"></p>
@@ -2457,8 +2460,31 @@
     </div>
   </div>
 
-  <!-- MODAL 4: SICHERUNG WIEDERHERSTELLEN -->
-  <div class="modal-backdrop" id="restoreBackupModal" role="dialog" aria-modal="true">
+  <!-- MODAL 4: ERSTER START / WIEDERHERSTELLUNG -->
+  <div class="modal-backdrop" id="firstRunModal" role="dialog" aria-modal="true" data-persistent="true" style="z-index:105;">
+    <div class="modal-box" style="max-width:560px;">
+      <div class="card-header">
+        <h3 class="card-title">🌱 Journal starten oder wiederherstellen</h3>
+      </div>
+      <p style="font-size:0.92rem; color:var(--text-muted); margin-bottom:0.85rem;">
+        Auf diesem PC wurde kein lokaler Journalstand gefunden. Das kann der erste Start sein – oder die Browserdaten wurden gelöscht.
+      </p>
+      <p style="font-size:0.92rem; color:var(--text-muted); margin-bottom:1rem;">
+        Wähle zuerst, ob du eine vorhandene Sicherung wiederherstellen oder ein neues Journal beginnen möchtest. Es wird nichts überschrieben, solange du keine Sicherung auswählst.
+      </p>
+      <div style="display:grid; gap:0.55rem;">
+        <button type="button" class="btn btn-primary" id="btnFirstRunRestore">♻️ Sicherung wiederherstellen</button>
+        <button type="button" class="btn btn-outline" id="btnFirstRunImport">⬆️ JSON-Backup importieren</button>
+        <button type="button" class="btn btn-outline" id="btnFirstRunNew">✨ Neues Journal starten</button>
+      </div>
+      <p class="form-hint" style="margin-top:0.75rem;">
+        Wenn du unsicher bist: Sicherungsordner verbinden und die neueste Sicherung prüfen. Die Daten bleiben auf diesem Gerät.
+      </p>
+    </div>
+  </div>
+
+  <!-- MODAL 5: SICHERUNG WIEDERHERSTELLEN -->
+  <div class="modal-backdrop" id="restoreBackupModal" role="dialog" aria-modal="true" style="z-index:115;">
     <div class="modal-box" style="max-width:680px;">
       <div class="card-header">
         <h3 class="card-title">♻️ Sicherung wiederherstellen</h3>
@@ -2476,7 +2502,7 @@
   </div>
 
   <!-- MODAL 5: ALLE DATEN LÖSCHEN -->
-  <div class="modal-backdrop" id="clearDataModal" role="dialog" aria-modal="true">
+  <div class="modal-backdrop" id="clearDataModal" role="dialog" aria-modal="true" style="z-index:115;">
     <div class="modal-box" style="max-width:480px;">
       <div class="card-header">
         <h3 class="card-title" style="color:var(--danger);">🗑️ Alle Daten löschen?</h3>
@@ -2829,6 +2855,10 @@
       return `<span class="mod-icon-slot">${inner}</span>`;
     }
 
+    function isSafeColorValue(value) {
+      return typeof value === "string" && /^#[0-9a-fA-F]{3,8}$/.test(value);
+    }
+
     function normalizeSchwerpunktItem(raw) {
       const defMatch = DEFAULT_SCHWERPUNKTE.find(d => d.id === raw?.id);
       const isDefault = raw?.isDefault === true || Boolean(defMatch);
@@ -2852,7 +2882,9 @@
         label: String(raw?.label || defMatch?.label || "Schwerpunkt").trim(),
         short: String(raw?.short || raw?.label || defMatch?.short || "Schwerpunkt").trim(),
         icon: String(raw?.icon || defMatch?.icon || "🧩").trim() || "🧩",
-        color: String(raw?.color || defMatch?.color || "#174e5b"),
+        color: isSafeColorValue(raw?.color)
+          ? raw.color
+          : (defMatch?.color || "#174e5b"),
         active: raw?.active !== false,
         hasImmediateMediate: hasUM,
         hasImpactEvaluation: hasImpact,
@@ -2861,9 +2893,9 @@
       if (raw?.impactManuallySet) {
         item.impactManuallySet = true;
       }
-      if (raw?.svgIcon) {
-        item.svgIcon = raw.svgIcon;
-      } else if (defMatch?.svgIcon && item.icon === defMatch.icon) {
+      // Only the built-in SVG is trusted. Imported SVG strings are never
+      // inserted into the DOM.
+      if (defMatch?.svgIcon && item.icon === defMatch.icon) {
         item.svgIcon = defMatch.svgIcon;
       }
       return item;
@@ -2880,7 +2912,9 @@
         label: migratedLabel,
         short: String(raw?.short || defMatch?.short || "Bereich").trim(),
         icon: String(raw?.icon || defMatch?.icon || "🤝").trim(),
-        color: String(raw?.color || defMatch?.color || "#457b70"),
+        color: isSafeColorValue(raw?.color)
+          ? raw.color
+          : (defMatch?.color || "#457b70"),
         hasImmediateMediate: defMatch ? defMatch.hasImmediateMediate : Boolean(raw?.hasImmediateMediate),
         hasImpactEvaluation: defMatch ? defMatch.hasImpactEvaluation : Boolean(raw?.hasImpactEvaluation),
         hideInStandardPicker: Boolean(defMatch?.hideInStandardPicker || raw?.hideInStandardPicker),
@@ -2928,6 +2962,7 @@
     }
 
     let storageRecoveryPending = false;
+    let firstRunGatePending = false;
 
     function formatSavedTime(iso) {
       if (!iso) return "";
@@ -2935,6 +2970,18 @@
         return new Date(iso).toLocaleTimeString("de-DE", {
           hour: "2-digit",
           minute: "2-digit"
+        });
+      } catch (err) {
+        return "";
+      }
+    }
+
+    function formatSavedDateTime(iso) {
+      if (!iso) return "";
+      try {
+        return new Date(iso).toLocaleString("de-DE", {
+          dateStyle: "short",
+          timeStyle: "short"
         });
       } catch (err) {
         return "";
@@ -2952,6 +2999,18 @@
       const badge = document.getElementById("saveStatusBadge");
       if (!badge) return;
       badge.classList.remove("is-warning", "is-error");
+      if (firstRunGatePending) {
+        badge.textContent = "⚠️ Startauswahl";
+        badge.classList.add("is-warning");
+        badge.title = "Bitte zuerst auswählen, ob ein neues Journal gestartet oder eine Sicherung wiederhergestellt wird.";
+        return;
+      }
+      if (storageRecoveryPending) {
+        badge.textContent = "⚠️ Speicherstand prüfen";
+        badge.classList.add("is-warning");
+        badge.title = "Der Speicherstand muss zuerst geprüft oder wiederhergestellt werden.";
+        return;
+      }
       if (result && result.ok) {
         badge.textContent = result.loaded
           ? "✓ Lokal geladen"
@@ -3008,9 +3067,7 @@
             "Leeres Journal starten?",
             "Der beschädigte Speicherstand wurde gesichert. Wenn du fortfährst, wird ein neues Journal angelegt. Importiere besser zuerst dein JSON-Backup.",
             () => {
-              storageRecoveryPending = false;
-              hideStorageRecovery();
-              saveState("start-after-corrupt");
+              startNewJournal();
             }
           );
         });
@@ -3037,13 +3094,45 @@
       banner.classList.remove("hidden");
     }
 
+    function openFirstRunGate() {
+      document.getElementById("firstRunModal")?.classList.add("open");
+    }
+
+    function hideFirstRunGate() {
+      document.getElementById("firstRunModal")?.classList.remove("open");
+    }
+
+    function startNewJournal() {
+      firstRunGatePending = false;
+      storageRecoveryPending = false;
+      hideFirstRunGate();
+      hideStorageRecovery();
+      updateSaveBadge(null);
+      updateBackupUi();
+      showToast("Neues Journal gestartet. Die erste Eingabe wird gespeichert.");
+    }
+
+    async function connectBackupForRecovery() {
+      const result = await JournalStorage.setupBackupFolder();
+      updateBackupUi();
+      if (!result.ok) {
+        showToast(`⚠️ ${result.error}`);
+        return;
+      }
+      showToast("✓ Sicherungsordner verbunden. Bitte eine Sicherung auswählen.");
+      await openRestoreBackupModal();
+    }
+
     function updateStorageStatusUi() {
       const details = document.getElementById("storageStatusDetails");
       if (!details || !window.JournalStorage) return;
       const s = JournalStorage.getStatus();
+      const localError = s.local.error === "stale-window"
+        ? "Anderes Fenster ist neuer"
+        : escapeHtml(s.local.error || "unbekannt");
       const localState = s.local.ok
         ? (s.local.savedAt ? `✓ Gespeichert · ${formatSavedTime(s.local.savedAt)}` : "✓ Bereit")
-        : `⚠️ Fehler: ${escapeHtml(s.local.error || "unbekannt")}`;
+        : `⚠️ Fehler: ${localError}`;
       const mirrorState = s.mirror.ok
         ? (s.mirror.savedAt ? `✓ ${formatSavedTime(s.mirror.savedAt)}` : "✓ Bereit")
         : `⚠️ ${escapeHtml(s.mirror.error || "Fehler")}`;
@@ -3081,15 +3170,20 @@
 
       const needsPermission = backup.configured && backup.permission !== "granted";
       const needsSetup = !backup.configured;
+      const needsSuccess = !backup.lastSuccessAt;
+      const hasError = Boolean(backup.lastError);
+      const stale = Boolean(JournalStorage.getStatus().conflict);
+      const needsAttention = needsSetup || needsPermission || needsSuccess || hasError;
 
       if (statusBadge) {
         statusBadge.textContent = needsSetup
           ? "Noch nicht eingerichtet"
-          : (needsPermission ? "Zugriff bestätigen" : "Aktiv");
-        statusBadge.style.background = needsSetup || needsPermission
-          ? "var(--accent-soft)"
-          : "var(--success-soft)";
-        statusBadge.style.color = needsSetup || needsPermission ? "#92400e" : "#14532d";
+          : (needsPermission
+            ? "Zugriff bestätigen"
+            : (hasError ? "Fehler" : (needsSuccess ? "Noch nicht gesichert" : "Aktiv")));
+        const warning = needsSetup || needsPermission || needsSuccess || hasError;
+        statusBadge.style.background = warning ? "var(--accent-soft)" : "var(--success-soft)";
+        statusBadge.style.color = warning ? "#92400e" : "#14532d";
       }
 
       if (details) {
@@ -3099,8 +3193,8 @@
           const pieces = [backup.folderName || "Ordner gewählt"];
           pieces.push(needsPermission ? "Zugriff muss bestätigt werden" : "Zugriff erlaubt");
           pieces.push(backup.lastSuccessAt
-            ? `Letzte Sicherung ${formatSavedTime(backup.lastSuccessAt)}`
-            : "Noch keine Sicherung");
+            ? `Letzte erfolgreiche Sicherung ${formatSavedDateTime(backup.lastSuccessAt)}`
+            : "Sicherung noch nicht erfolgreich");
           if (backup.pending) pieces.push("Sicherung läuft…");
           if (backup.lastError) pieces.push(`⚠️ ${backup.lastError}`);
           details.textContent = pieces.join(" · ");
@@ -3108,22 +3202,33 @@
       }
 
       if (banner) {
-        banner.classList.toggle("hidden", backup.configured && !needsPermission);
+        banner.classList.toggle("hidden", !needsAttention);
         const bannerText = banner.querySelector("span");
         if (bannerText) {
-          bannerText.textContent = needsPermission
-            ? "⚠️ Der Zugriff auf den Sicherungsordner muss bestätigt werden."
-            : "⚠️ Noch keine externe Sicherung. Bei gelöschten Browserdaten wären die Einträge weg.";
+          if (needsSetup) {
+            bannerText.textContent = "⚠️ Noch keine externe Sicherung. Bei gelöschten Browserdaten wären die Einträge weg.";
+          } else if (needsPermission) {
+            bannerText.textContent = "⚠️ Der Zugriff auf den Sicherungsordner muss bestätigt werden.";
+          } else if (hasError) {
+            bannerText.textContent = `⚠️ Letzte Sicherung fehlgeschlagen: ${backup.lastError}`;
+          } else if (needsSuccess) {
+            bannerText.textContent = "⚠️ Die Sicherung ist noch nicht erfolgreich. Bitte Ordner prüfen und jetzt sichern.";
+          }
         }
       }
       if (bannerButton) {
-        bannerButton.textContent = needsPermission ? "Zugriff bestätigen" : "Sicherungsordner wählen";
+        bannerButton.textContent = needsPermission
+          ? "Zugriff bestätigen"
+          : (needsSetup ? "Sicherungsordner wählen" : "Jetzt sichern");
       }
       if (setupButton) {
         setupButton.textContent = backup.configured ? "Sicherungsordner ändern" : "Sicherungsordner wählen";
       }
       reconnectButton?.classList.toggle("hidden", !needsPermission);
-      backupNowButton?.classList.toggle("hidden", needsSetup || needsPermission);
+      backupNowButton?.classList.toggle(
+        "hidden",
+        needsSetup || needsPermission || stale || firstRunGatePending || storageRecoveryPending
+      );
       updateStorageStatusUi();
     }
 
@@ -3169,6 +3274,8 @@
 
       external.forEach((backup) => {
         const counts = backup.counts || {};
+        const entryCount = Number.isFinite(Number(counts.entries)) ? Number(counts.entries) : "?";
+        const eventCount = Number.isFinite(Number(counts.events)) ? Number(counts.events) : "?";
         const label = backup.exportedAt
           ? new Date(backup.exportedAt).toLocaleString("de-DE")
           : backup.name;
@@ -3177,7 +3284,7 @@
             <div style="flex:1;">
               <div><strong>${escapeHtml(backup.name)}</strong></div>
               <div style="color:var(--text-muted); font-size:0.8rem;">
-                ${escapeHtml(label)} · ${counts.entries ?? "?"} Zeitblöcke · ${counts.events ?? "?"} Projekte
+                ${escapeHtml(label)} · ${entryCount} Zeitblöcke · ${eventCount} Projekte
                 ${backup.checksumOk === false ? " · ⚠️ Prüfsumme abweichend" : ""}
               </div>
             </div>
@@ -3190,13 +3297,14 @@
 
       local.forEach((snapshot) => {
         const counts = snapshot.counts || {};
+        const entryCount = Number.isFinite(Number(counts.entries)) ? Number(counts.entries) : null;
         rows.push(`
           <div class="bundle-check-row" style="align-items:center; justify-content:space-between;">
             <div style="flex:1;">
               <div><strong>Lokale Sicherung: ${escapeHtml(snapshot.reason)}</strong></div>
               <div style="color:var(--text-muted); font-size:0.8rem;">
                 ${escapeHtml(new Date(snapshot.savedAt).toLocaleString("de-DE"))}
-                ${counts.entries != null ? ` · ${counts.entries} Zeitblöcke` : ""}
+                ${entryCount != null ? ` · ${entryCount} Zeitblöcke` : ""}
               </div>
             </div>
             <button type="button" class="btn btn-outline btn-sm" data-restore-kind="local" data-restore-id="${escapeHtml(snapshot.id)}">
@@ -3218,35 +3326,64 @@
     }
 
     function restoreSelectedBackup(kind, id) {
-      showConfirmDialog(
-        "Sicherung wiederherstellen?",
-        "Der aktuelle Stand wird vorher als Sicherung abgelegt. Anschließend wird der gewählte Stand geladen.",
-        async () => {
-          try {
-            const result = kind === "external"
-              ? await JournalStorage.restoreBackup(id)
-              : await JournalStorage.restoreLocalSnapshot(id);
-            if (result.checksumOk === false) {
-              showToast("⚠️ Prüfsumme weicht ab – Sicherung wurde nicht geladen.");
-              return;
-            }
-            await JournalStorage.preserveSnapshot(state, "pre-restore");
-            const backupStatus = JournalStorage.getStatus().backup;
-            if (backupStatus.configured && backupStatus.permission === "granted") {
-              await JournalStorage.writeBackup(state, "pre-restore");
-            }
-            state = normalizeStateSnapshot(result.state);
-            storageRecoveryPending = false;
-            saveState("restore");
-            hideStorageRecovery();
-            closeRestoreBackupModal();
-            refreshAfterStateReplacement();
-            showToast("✓ Sicherung wiederhergestellt");
-          } catch (err) {
-            showToast(`⚠️ ${err.message || "Sicherung konnte nicht geladen werden."}`);
+      const doRestore = async (allowChecksumMismatch = false) => {
+        try {
+          const result = kind === "external"
+            ? await JournalStorage.restoreBackup(id)
+            : await JournalStorage.restoreLocalSnapshot(id);
+          if (result.checksumOk === false && !allowChecksumMismatch) {
+            showToast("⚠️ Prüfsumme weicht ab – Sicherung wurde nicht geladen.");
+            return;
           }
+          const previousState = JSON.parse(JSON.stringify(state));
+          const previousFirstRun = firstRunGatePending;
+          const previousRecovery = storageRecoveryPending;
+          await JournalStorage.preserveSnapshot(state, "pre-restore");
+          const backupStatus = JournalStorage.getStatus().backup;
+          if (backupStatus.configured && backupStatus.permission === "granted") {
+            await JournalStorage.writeBackup(state, "pre-restore");
+          }
+          state = normalizeStateSnapshot(result.state);
+          storageRecoveryPending = false;
+          const saveResult = await saveState("restore");
+          if (!saveResult || !saveResult.ok) {
+            state = previousState;
+            firstRunGatePending = previousFirstRun;
+            storageRecoveryPending = previousRecovery;
+            updateSaveBadge(saveResult || { ok: false, error: "Speichern fehlgeschlagen" });
+            refreshAfterStateReplacement();
+            showToast("⚠️ Sicherung geladen, aber nicht lokal gespeichert. Bitte Sicherung prüfen.");
+            return;
+          }
+          firstRunGatePending = false;
+          hideFirstRunGate();
+          hideStorageRecovery();
+          closeRestoreBackupModal();
+          refreshAfterStateReplacement();
+          showToast("✓ Sicherung wiederhergestellt");
+        } catch (err) {
+          showToast(`⚠️ ${err.message || "Sicherung konnte nicht geladen werden."}`);
         }
-      );
+      };
+
+      const checksumMessage = "Der aktuelle Stand wird vorher als Sicherung abgelegt. Anschließend wird der gewählte Stand geladen.";
+      // The caller cannot know the checksum until the file is read; read it
+      // once for the warning, then use the same source for the actual restore.
+      JournalStorage[kind === "external" ? "restoreBackup" : "restoreLocalSnapshot"](id)
+        .then((preview) => {
+          if (preview.checksumOk === false) {
+            showConfirmDialog(
+              "Prüfsumme weicht ab",
+              "Die Sicherungsdatei wurde möglicherweise verändert. Trotzdem wiederherstellen?",
+              () => doRestore(true)
+            );
+          } else {
+            showConfirmDialog("Sicherung wiederherstellen?", checksumMessage, doRestore);
+          }
+        })
+        .catch((err) => {
+          showToast(`⚠️ ${err.message || "Sicherung konnte nicht gelesen werden."}`);
+        });
     }
 
     function openClearDataModal() {
@@ -3277,7 +3414,11 @@
       }
 
       try {
-        const result = await JournalStorage.clearAll(state);
+        const result = await JournalStorage.clearAll(state, createDefaultState());
+        if (!result.ok) {
+          showToast(`⚠️ ${result.message || "Zurücksetzen abgebrochen: keine Sicherung angelegt."}`);
+          return;
+        }
         state = createDefaultState();
         uiState.currentArchiveKey = "current";
         uiState.selectedModuleId = null;
@@ -3285,15 +3426,24 @@
         uiState.multiModuleId = null;
         uiState.editingSchwerpunktId = null;
         uiState.editingBasisId = null;
+        firstRunGatePending = false;
         storageRecoveryPending = false;
+        hideFirstRunGate();
         hideStorageRecovery();
         closeClearDataModal();
         refreshAfterStateReplacement();
         updateSaveBadge(null);
-        if (result.backup && result.backup.ok === false && !result.backup.skipped) {
-          showToast("Journal zurückgesetzt. Die externe Sicherung schlug fehl; eine lokale Sicherung wurde behalten.");
+
+        const localSaved = Boolean(result.preserved);
+        const externalSaved = Boolean(result.backup && result.backup.ok);
+        if (localSaved && externalSaved) {
+          showToast("Journal zurückgesetzt. Sicherung des alten Standes lokal und extern abgelegt.");
+        } else if (localSaved) {
+          showToast("Journal zurückgesetzt. Lokale Sicherung des alten Standes abgelegt; keine externe Sicherung.");
+        } else if (externalSaved) {
+          showToast("Journal zurückgesetzt. Externe Sicherung des alten Standes abgelegt.");
         } else {
-          showToast("Journal zurückgesetzt. Eine Sicherung des alten Standes wurde behalten.");
+          showToast("Journal zurückgesetzt.");
         }
       } catch (err) {
         showToast(`⚠️ Zurücksetzen fehlgeschlagen: ${err.message}`);
@@ -3340,20 +3490,32 @@
         return;
       }
 
+      const importedEntries = Array.isArray(parsed.state.entries)
+        ? parsed.state.entries
+        : [];
       const counts = {
-        entries: Array.isArray(parsed.state.entries) ? parsed.state.entries.length : 0,
+        entries: importedEntries.length,
         events: Array.isArray(parsed.state.events) ? parsed.state.events.length : 0,
-        archives: parsed.state.archives ? Object.keys(parsed.state.archives).length : 0
+        archives: parsed.state.archives ? Object.keys(parsed.state.archives).length : 0,
+        totalHours:
+          Math.round(
+            importedEntries.reduce((sum, entry) => sum + (Number(entry.hours) || 0), 0) * 100
+          ) / 100
       };
       const checksumNote = parsed.checksumOk === false
         ? "\n\n⚠️ Die Prüfsumme stimmt nicht. Die Datei wurde möglicherweise verändert."
-        : "";
+        : (parsed.checksumOk === null && parsed.wrapped
+          ? "\n\nℹ️ Die Prüfsumme konnte in dieser Umgebung nicht geprüft werden."
+          : "");
 
       showConfirmDialog(
         "JSON-Backup importieren?",
-        `Die Datei enthält ${counts.entries} Zeitblöcke, ${counts.events} Projekte und ${counts.archives} Archive. Der aktuelle Stand wird vorher gesichert.${checksumNote}`,
+        `Die Datei enthält ${counts.entries} Zeitblöcke (${String(counts.totalHours).replace(".", ",")} Std.), ${counts.events} Projekte und ${counts.archives} Archive. Der aktuelle Stand wird vorher gesichert.${checksumNote}`,
         async () => {
           try {
+            const previousState = JSON.parse(JSON.stringify(state));
+            const previousFirstRun = firstRunGatePending;
+            const previousRecovery = storageRecoveryPending;
             await JournalStorage.preserveSnapshot(state, "pre-import");
             const backupStatus = JournalStorage.getStatus().backup;
             if (backupStatus.configured && backupStatus.permission === "granted") {
@@ -3361,7 +3523,18 @@
             }
             state = normalizeStateSnapshot(parsed.state);
             storageRecoveryPending = false;
-            saveState("import");
+            const saveResult = await saveState("import");
+            if (!saveResult || !saveResult.ok) {
+              state = previousState;
+              firstRunGatePending = previousFirstRun;
+              storageRecoveryPending = previousRecovery;
+              updateSaveBadge(saveResult || { ok: false, error: "Speichern fehlgeschlagen" });
+              refreshAfterStateReplacement();
+              showToast("⚠️ Import geladen, aber nicht lokal gespeichert. Bitte Sicherung prüfen.");
+              return;
+            }
+            firstRunGatePending = false;
+            hideFirstRunGate();
             hideStorageRecovery();
             refreshAfterStateReplacement();
             showToast("✓ JSON-Backup erfolgreich importiert");
@@ -3370,6 +3543,27 @@
           }
         }
       );
+    }
+
+    function normalizeArchives(rawArchives) {
+      const archives = {};
+      if (!rawArchives || typeof rawArchives !== "object" || Array.isArray(rawArchives)) {
+        return archives;
+      }
+      Object.keys(rawArchives).forEach((key) => {
+        if (!/^[A-Za-z0-9_-]+$/.test(key)) return;
+        const arc = rawArchives[key];
+        if (!arc || typeof arc !== "object" || Array.isArray(arc)) return;
+        archives[key] = {
+          label: String(arc.label || key),
+          entries: Array.isArray(arc.entries) ? arc.entries.map(normalizeEntry) : [],
+          events: Array.isArray(arc.events) ? arc.events.map(normalizeEvent) : [],
+          absences: (arc.absences && typeof arc.absences === "object" && !Array.isArray(arc.absences))
+            ? arc.absences
+            : {}
+        };
+      });
+      return archives;
     }
 
     function normalizeStateSnapshot(parsed) {
@@ -3415,7 +3609,7 @@
         events: [],
         absences: (parsed.absences && typeof parsed.absences === "object") ? parsed.absences : {},
         dayOverrides: (parsed.dayOverrides && typeof parsed.dayOverrides === "object") ? parsed.dayOverrides : {},
-        archives: parsed.archives || {},
+        archives: normalizeArchives(parsed.archives),
         supervisorNotes: String(parsed.supervisorNotes || "")
       };
 
@@ -3449,6 +3643,7 @@
       if (!loaded.raw) {
         const recovery = JournalStorage.getStatus().recovery;
         if (loaded.error || recovery) {
+          firstRunGatePending = false;
           storageRecoveryPending = true;
           showStorageRecovery(
             (recovery && recovery.message) || loaded.error || "Kein lesbarer Speicherstand gefunden.",
@@ -3456,7 +3651,11 @@
           );
           updateSaveBadge({ ok: false, error: "Speicherstand prüfen" });
         } else {
+          firstRunGatePending = true;
+          storageRecoveryPending = false;
           updateSaveBadge(null);
+          openFirstRunGate();
+          updateBackupUi();
         }
         return;
       }
@@ -3465,6 +3664,8 @@
         const parsed = JSON.parse(loaded.raw);
         state = normalizeStateSnapshot(parsed);
 
+        firstRunGatePending = false;
+        hideFirstRunGate();
         storageRecoveryPending = false;
         const recovery = JournalStorage.getStatus().recovery;
         if (recovery) {
@@ -3497,6 +3698,10 @@
     }
 
     function saveState(reason = "edit") {
+      if (firstRunGatePending) {
+        updateSaveBadge({ ok: false, error: "Bitte zuerst die Startauswahl treffen." });
+        return { ok: false, error: "first-run" };
+      }
       if (storageRecoveryPending) {
         updateSaveBadge({
           ok: false,
@@ -3516,13 +3721,20 @@
         }
       }
 
-      const result = JournalStorage.save(state, reason);
-      updateSaveBadge(result);
-      if (result && result.error === "stale-window") {
-        showStorageConflict("⚠️ Die Daten wurden in einem anderen Fenster geändert. Dieses Fenster ist nicht mehr aktuell.");
-      }
-      updateStorageStatusUi();
-      return result;
+      const promise = JournalStorage.save(state, reason);
+      promise
+        .then((result) => {
+          updateSaveBadge(result);
+          if (result && result.error === "stale-window") {
+            showStorageConflict("⚠️ Die Daten wurden in einem anderen Fenster geändert. Dieses Fenster ist nicht mehr aktuell.");
+            updateBackupUi();
+          }
+          updateStorageStatusUi();
+        })
+        .catch((err) => {
+          updateSaveBadge({ ok: false, error: err.message || String(err) });
+        });
+      return promise;
     }
 
     function getContractWeeklyHours() {
@@ -3910,7 +4122,7 @@
       let html = `<option value="current" ${uiState.currentArchiveKey === "current" ? "selected" : ""}>Aktueller Zeitraum (Live)</option>`;
       Object.keys(state.archives).sort().reverse().forEach(k => {
         const arc = state.archives[k];
-        html += `<option value="${k}" ${uiState.currentArchiveKey === k ? "selected" : ""}>🗂️ ${escapeHtml(arc.label)}</option>`;
+        html += `<option value="${escapeHtml(k)}" ${uiState.currentArchiveKey === k ? "selected" : ""}>🗂️ ${escapeHtml(arc.label)}</option>`;
       });
       sel.innerHTML = html;
 
@@ -5623,7 +5835,9 @@
           event.key === APP_CONFIG.storageKey ||
           event.key === APP_CONFIG.storageKey + "_meta"
         ) {
+          JournalStorage.noteExternalChange();
           showStorageConflict("⚠️ Die Daten wurden in einem anderen Fenster geändert. Dieses Fenster ist nicht mehr aktuell.");
+          updateBackupUi();
         }
       });
 
@@ -6492,12 +6706,8 @@
             showToast(`⚠️ ${result.error}`);
             return;
           }
-          showToast(`✓ Sicherungsordner: ${result.folderName}`);
+          showToast(`✓ Sicherungsordner: ${result.folderName} · bitte „Jetzt sichern“ oder den nächsten Eintrag speichern.`);
           updateBackupUi();
-          const backup = await JournalStorage.writeBackup(state, "manual");
-          showToast(backup.ok
-            ? "✓ Erste Sicherung angelegt"
-            : `⚠️ ${backup.error}`);
         } catch (err) {
           showToast(`⚠️ ${err.message}`);
         }
@@ -6510,25 +6720,34 @@
           showToast(`⚠️ ${result.error}`);
           return;
         }
-        showToast("✓ Zugriff auf den Sicherungsordner bestätigt");
-        const backup = await JournalStorage.writeBackup(state, "manual");
-        if (backup.ok) showToast("✓ Sicherung aktualisiert");
+        showToast("✓ Zugriff auf den Sicherungsordner bestätigt · bitte „Jetzt sichern“.");
       };
 
-      document.getElementById("btnSetupBackupFolder").addEventListener("click", chooseBackupFolder);
-      document.getElementById("btnSetupBackupBanner").addEventListener("click", () => {
-        if (JournalStorage.getStatus().backup.configured) {
-          reconnectBackupFolder();
-        } else {
-          chooseBackupFolder();
-        }
+      document.getElementById("btnFirstRunNew").addEventListener("click", startNewJournal);
+      document.getElementById("btnFirstRunRestore").addEventListener("click", connectBackupForRecovery);
+      document.getElementById("btnFirstRunImport").addEventListener("click", () => {
+        document.getElementById("inputImportJson")?.click();
       });
-      document.getElementById("btnReconnectBackupFolder").addEventListener("click", reconnectBackupFolder);
-      document.getElementById("btnBackupNow").addEventListener("click", async () => {
+
+      document.getElementById("btnSetupBackupFolder").addEventListener("click", chooseBackupFolder);
+      const runManualBackup = async () => {
         const result = await JournalStorage.writeBackup(state, "manual");
         updateBackupUi();
         showToast(result.ok ? "✓ Sicherung angelegt" : `⚠️ ${result.error}`);
+      };
+
+      document.getElementById("btnSetupBackupBanner").addEventListener("click", () => {
+        const backupStatus = JournalStorage.getStatus().backup;
+        if (!backupStatus.configured) {
+          chooseBackupFolder();
+        } else if (backupStatus.permission !== "granted") {
+          reconnectBackupFolder();
+        } else {
+          runManualBackup();
+        }
       });
+      document.getElementById("btnReconnectBackupFolder").addEventListener("click", reconnectBackupFolder);
+      document.getElementById("btnBackupNow").addEventListener("click", runManualBackup);
 
       document.getElementById("btnRequestPersist").addEventListener("click", async () => {
         const granted = await JournalStorage.requestPersistentStorage();
@@ -6662,8 +6881,7 @@
       document.getElementById("btnCloseRestoreBackupModal").addEventListener("click", closeRestoreBackupModal);
       document.getElementById("btnCloseRestoreBackupModal2").addEventListener("click", closeRestoreBackupModal);
       document.getElementById("btnConnectBackupFromRestore").addEventListener("click", async () => {
-        await chooseBackupFolder();
-        await openRestoreBackupModal();
+        await connectBackupForRecovery();
       });
       document.getElementById("restoreBackupList").addEventListener("click", (e) => {
         const button = e.target.closest("[data-restore-kind]");
@@ -6673,7 +6891,9 @@
 
       document.querySelectorAll(".modal-backdrop").forEach(backdrop => {
         backdrop.addEventListener("click", (e) => {
-          if (e.target === backdrop) backdrop.classList.remove("open");
+          if (e.target === backdrop && !backdrop.hasAttribute("data-persistent")) {
+            backdrop.classList.remove("open");
+          }
         });
       });
     }
@@ -6766,9 +6986,21 @@
         initPwaUi();
         await loadState();
         updateBackupUi();
-        const startupBackup = JournalStorage.getStatus().backup;
-        if (startupBackup.configured && startupBackup.permission === "granted") {
-          JournalStorage.writeBackup(state, "startup");
+        if (
+          !firstRunGatePending &&
+          !storageRecoveryPending &&
+          JournalStorage.getStatus().source === "local"
+        ) {
+          JournalStorage.compareExternalLatest(state)
+            .then((check) => {
+              if (check.externalNewer) {
+                showStorageRecovery(
+                  "Im Sicherungsordner liegt ein anderer, neuerer Stand als im lokalen Speicher. Bitte prüfen und bei Bedarf wiederherstellen.",
+                  { blocking: false }
+                );
+              }
+            })
+            .catch(() => {});
         }
         const today = getTodayStr();
         uiState.focusDate = today;
@@ -6800,6 +7032,7 @@
         console.error("Initialisierungsfehler:", err);
       } finally {
         bindEvents();
+        document.body.dataset.appReady = "true";
       }
     }
 

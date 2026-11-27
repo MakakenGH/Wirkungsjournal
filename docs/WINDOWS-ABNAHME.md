@@ -24,6 +24,7 @@ Diese Prüfung muss auf dem Ziel-PC des Kollegen durchgeführt werden, bevor die
 
 - [ ] Sicherungsordner unter **Tab 4 → Datensicherung & Reset** wählen.
 - [ ] Ordner `Wirkungsjournal-Backups` wird angelegt.
+- [ ] Nach der Ordnerauswahl **Jetzt sichern** klicken (die App schreibt nicht automatisch einen leeren Stand).
 - [ ] `Wirkungsjournal-latest.json` wird geschrieben.
 - [ ] Die Datei enthält den aktuellen Stand und einen `__meta`-Block.
 - [ ] Status zeigt „Aktiv“ und eine letzte Sicherungszeit.
@@ -46,8 +47,8 @@ Diese Prüfung muss auf dem Ziel-PC des Kollegen durchgeführt werden, bevor die
 ## Sicherungs- und Fehlerfälle
 
 - [ ] **Edge-Cookies/Website-Daten löschen** (nur nach bestätigter Sicherung!).
-- [ ] App neu öffnen: Wiederherstellungsbereich erscheint, keine stillen leeren Daten.
-- [ ] Sicherungsordner erneut verbinden.
+- [ ] App neu öffnen: Startauswahl erscheint, keine stillen leeren Daten.
+- [ ] **Sicherung wiederherstellen** wählen, Sicherungsordner erneut verbinden.
 - [ ] Neueste Sicherung wiederherstellen.
 - [ ] Eintrag ist wieder vorhanden.
 - [ ] Lokalen Speicher absichtlich beschädigen (z. B. über DevTools).

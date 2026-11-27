@@ -93,7 +93,10 @@ def test_clear_requires_typed_confirmation_and_keeps_pre_reset_backup(page):
     page.wait_for_timeout(1200)
 
     assert "Noch keine Zeitblöcke" in page.locator("#entriesListContainer").inner_text()
-    assert page.evaluate("localStorage.getItem('kja_wirkungsjournal_v5')") is None
+    raw = page.evaluate("localStorage.getItem('kja_wirkungsjournal_v5')")
+    assert raw is not None
+    assert json.loads(raw)["entries"] == []
+    assert page.evaluate("localStorage.getItem('kja_wirkungsjournal_v5_meta')") is not None
     files = fake_files(page)
     assert any(name.startswith("Wirkungsjournal-pre-reset-") for name in files)
     assert page.evaluate(

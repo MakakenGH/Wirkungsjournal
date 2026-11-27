@@ -10,6 +10,9 @@ The original single HTML file stored the whole journal in one `localStorage` key
 - Verified local saves with a visible error state instead of a misleading success badge.
 - IndexedDB recovery snapshots.
 - Automatic JSON backups to a user-chosen folder outside browser storage.
+- A first-run/recovery gate that never treats a missing local store as an ordinary empty journal and never overwrites an existing backup on folder setup.
+- Freshness-based recovery that prefers a newer internal mirror over an older legacy snapshot.
+- Strict journal-shape, ID and color validation, trusted built-in SVG only, and a restrictive CSP.
 - Recovery screen, validated import/export, typed reset confirmation and pre-action snapshots.
 - Cross-window revision checks so a stale window cannot silently overwrite newer data.
 - Hash routing (`#capture`, `#impact`, `#report`, `#settings`) and direct print/PDF support.

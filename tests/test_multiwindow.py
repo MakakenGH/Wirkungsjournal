@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import pytest
 
+from conftest import start_new_journal_if_prompted, wait_app_ready
 from test_storage import add_single_entry
 
 
 def open_app(context, app_server):
     page = context.new_page()
     page.goto(f"{app_server}/index.html", wait_until="domcontentloaded")
+    page.wait_for_selector(".app-header h1")
+    wait_app_ready(page)
+    start_new_journal_if_prompted(page)
     page.wait_for_selector("#entriesListContainer")
     return page
 

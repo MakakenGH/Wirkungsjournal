@@ -42,6 +42,7 @@
   let backupParentName = "";
   let backupTimer = null;
   let pendingBackup = null;
+  let backupQueue = Promise.resolve();
 
   const IMMEDIATE_BACKUP_REASONS = new Set([
     "manual",
@@ -61,6 +62,169 @@
 
   function copy(value) {
     return JSON.parse(JSON.stringify(value));
+  }
+
+  function isPlainObject(value) {
+    return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  }
+
+  function isSafeId(value) {
+    return typeof value === "string" && /^[A-Za-z0-9_-]+$/.test(value);
+  }
+
+  function isSafeColor(value) {
+    return typeof value === "string" && /^#[0-9a-fA-F]{3,8}$/.test(value);
+  }
+
+  function validateJournalState(state) {
+    if (!isPlainObject(state)) {
+      return { ok: false, error: "Der Speicherstand ist kein Journal-Objekt." };
+    }
+    if (!isPlainObject(state.settings)) {
+      return { ok: false, error: "Die Einstellungen fehlen oder sind ungültig." };
+    }
+    if (!Array.isArray(state.entries)) {
+      return { ok: false, error: "Die Zeitblöcke fehlen oder sind keine Liste." };
+    }
+    if (!Array.isArray(state.events)) {
+      return { ok: false, error: "Die Projekte fehlen oder sind keine Liste." };
+    }
+    if (state.absences != null && !isPlainObject(state.absences)) {
+      return { ok: false, error: "Die Abwesenheiten sind ungültig." };
+    }
+    if (state.dayOverrides != null && !isPlainObject(state.dayOverrides)) {
+      return { ok: false, error: "Die Tages-Sollwerte sind ungültig." };
+    }
+    if (state.archives != null && !isPlainObject(state.archives)) {
+      return { ok: false, error: "Die Archive sind ungültig." };
+    }
+    if (state.supervisorNotes != null && typeof state.supervisorNotes !== "string") {
+      return { ok: false, error: "Die Gesprächsnotizen sind ungültig." };
+    }
+
+    const settings = state.settings;
+    if (settings.quickNotes != null && !Array.isArray(settings.quickNotes)) {
+      return { ok: false, error: "Die Schnell-Notizen sind ungültig." };
+    }
+    if (settings.schwerpunkte != null && !Array.isArray(settings.schwerpunkte)) {
+      return { ok: false, error: "Die Schwerpunkte sind ungültig." };
+    }
+    if (settings.basisModules != null && !Array.isArray(settings.basisModules)) {
+      return { ok: false, error: "Die Basis-Module sind ungültig." };
+    }
+
+    for (const item of settings.schwerpunkte || []) {
+      if (!isPlainObject(item)) return { ok: false, error: "Ein Schwerpunkt ist ungültig." };
+      if (item.id != null && !isSafeId(item.id)) {
+        return { ok: false, error: "Ein Schwerpunkt enthält eine unsichere ID." };
+      }
+      if (item.color != null && !isSafeColor(item.color)) {
+        return { ok: false, error: "Ein Schwerpunkt enthält eine unsichere Farbe." };
+      }
+    }
+    for (const item of settings.basisModules || []) {
+      if (!isPlainObject(item)) return { ok: false, error: "Ein Basis-Modul ist ungültig." };
+      if (item.id != null && !isSafeId(item.id)) {
+        return { ok: false, error: "Ein Basis-Modul enthält eine unsichere ID." };
+      }
+      if (item.color != null && !isSafeColor(item.color)) {
+        return { ok: false, error: "Ein Basis-Modul enthält eine unsichere Farbe." };
+      }
+    }
+
+    for (const [index, entry] of state.entries.entries()) {
+      if (!isPlainObject(entry)) {
+        return { ok: false, error: `Zeitblock ${index + 1} ist ungültig.` };
+      }
+      if (entry.id != null && !isSafeId(entry.id)) {
+        return { ok: false, error: `Zeitblock ${index + 1} enthält eine unsichere ID.` };
+      }
+      if (entry.moduleId != null && !isSafeId(entry.moduleId)) {
+        return { ok: false, error: `Zeitblock ${index + 1} enthält ein unsicheres Modul.` };
+      }
+      if (entry.eventId != null && !isSafeId(entry.eventId)) {
+        return { ok: false, error: `Zeitblock ${index + 1} enthält eine unsichere Projekt-ID.` };
+      }
+      if (entry.mode != null && !["immediate", "mediate", "neutral"].includes(entry.mode)) {
+        return { ok: false, error: `Zeitblock ${index + 1} enthält eine unbekannte Zuordnung.` };
+      }
+      if (entry.impact != null) {
+        if (!isPlainObject(entry.impact)) {
+          return { ok: false, error: `Zeitblock ${index + 1} enthält ungültige Wirkungsdaten.` };
+        }
+        if (entry.impact.ampel != null && !["green", "yellow", "red"].includes(entry.impact.ampel)) {
+          return { ok: false, error: `Zeitblock ${index + 1} enthält eine unbekannte Ampel.` };
+        }
+      }
+    }
+
+    for (const [index, event] of state.events.entries()) {
+      if (!isPlainObject(event)) {
+        return { ok: false, error: `Projekt ${index + 1} ist ungültig.` };
+      }
+      if (event.id != null && !isSafeId(event.id)) {
+        return { ok: false, error: `Projekt ${index + 1} enthält eine unsichere ID.` };
+      }
+      if (event.moduleId != null && !isSafeId(event.moduleId)) {
+        return { ok: false, error: `Projekt ${index + 1} enthält ein unsicheres Modul.` };
+      }
+      if (event.ampel != null && !["green", "yellow", "red"].includes(event.ampel)) {
+        return { ok: false, error: `Projekt ${index + 1} enthält eine unbekannte Ampel.` };
+      }
+    }
+
+    for (const [key, archive] of Object.entries(state.archives || {})) {
+      if (!isSafeId(key)) {
+        return { ok: false, error: "Ein Archiv enthält einen unsicheren Schlüssel." };
+      }
+      if (!isPlainObject(archive)) {
+        return { ok: false, error: "Ein Archiv ist ungültig." };
+      }
+      if (archive.entries != null && !Array.isArray(archive.entries)) {
+        return { ok: false, error: "Ein Archiv enthält ungültige Zeitblöcke." };
+      }
+      if (archive.events != null && !Array.isArray(archive.events)) {
+        return { ok: false, error: "Ein Archiv enthält ungültige Projekte." };
+      }
+      for (const entry of archive.entries || []) {
+        if (!isPlainObject(entry)) {
+          return { ok: false, error: "Ein archivierter Zeitblock ist ungültig." };
+        }
+        if (entry.id != null && !isSafeId(entry.id)) {
+          return { ok: false, error: "Ein archivierter Zeitblock enthält eine unsichere ID." };
+        }
+        if (entry.moduleId != null && !isSafeId(entry.moduleId)) {
+          return { ok: false, error: "Ein archivierter Zeitblock enthält ein unsicheres Modul." };
+        }
+        if (entry.eventId != null && !isSafeId(entry.eventId)) {
+          return { ok: false, error: "Ein archivierter Zeitblock enthält eine unsichere Projekt-ID." };
+        }
+      }
+      for (const event of archive.events || []) {
+        if (!isPlainObject(event)) {
+          return { ok: false, error: "Ein archiviertes Projekt ist ungültig." };
+        }
+        if (event.id != null && !isSafeId(event.id)) {
+          return { ok: false, error: "Ein archiviertes Projekt enthält eine unsichere ID." };
+        }
+        if (event.moduleId != null && !isSafeId(event.moduleId)) {
+          return { ok: false, error: "Ein archiviertes Projekt enthält ein unsicheres Modul." };
+        }
+      }
+    }
+
+    for (const [key, value] of Object.entries(state.absences || {})) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || typeof value !== "string") {
+        return { ok: false, error: "Ein Abwesenheitseintrag ist ungültig." };
+      }
+    }
+    for (const [key, value] of Object.entries(state.dayOverrides || {})) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(key) || !Number.isFinite(Number(value))) {
+        return { ok: false, error: "Ein Tages-Sollwert ist ungültig." };
+      }
+    }
+
+    return { ok: true };
   }
 
   function emitStatus() {
@@ -110,15 +274,65 @@
     return config.storageKey + "_meta";
   }
 
-  function readMeta() {
+  function readMetaInfo() {
+    const primary = safeGet(config.storageKey);
+    if (primary) {
+      try {
+        const parsed = JSON.parse(primary);
+        if (
+          isPlainObject(parsed) &&
+          isPlainObject(parsed.__meta) &&
+          Number.isFinite(Number(parsed.__meta.revision))
+        ) {
+          return { meta: parsed.__meta, error: null };
+        }
+      } catch (error) {
+        // The primary may be corrupt; the separate meta key can still help.
+      }
+    }
+
     const raw = safeGet(metaKey());
-    if (!raw) return null;
+    if (!raw) return { meta: null, error: null };
     try {
       const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === "object" ? parsed : null;
+      if (isPlainObject(parsed) && Number.isFinite(Number(parsed.revision))) {
+        return { meta: parsed, error: null };
+      }
+      return { meta: null, error: "Die Revisionsdaten des Speicherstands sind unlesbar." };
     } catch (error) {
-      return null;
+      return { meta: null, error: "Die Revisionsdaten des Speicherstands sind unlesbar." };
     }
+  }
+
+  function readMeta() {
+    return readMetaInfo().meta;
+  }
+
+  function noteExternalChange() {
+    const remote = readMeta();
+    if (
+      remote &&
+      remote.writerId &&
+      remote.writerId !== writerId &&
+      Number(remote.revision) > status.revision
+    ) {
+      status.conflict = {
+        type: "stale-window",
+        remoteRevision: Number(remote.revision),
+        localRevision: status.revision,
+        remoteSavedAt: remote.savedAt || null,
+      };
+      status.local = {
+        ok: false,
+        savedAt: status.local.savedAt,
+        error: "stale-window",
+        bytes: status.local.bytes || 0,
+      };
+      updateStatusMeta();
+      emitStatus();
+      return copy(status.conflict);
+    }
+    return null;
   }
 
   function openDb() {
@@ -193,11 +407,41 @@
     });
   }
 
+  async function idbClear(storeName) {
+    const db = await openDb();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(storeName, "readwrite");
+      transaction.objectStore(storeName).clear();
+      transaction.oncomplete = () => resolve(true);
+      transaction.onerror = () => reject(transaction.error || new Error("IndexedDB-Löschfehler"));
+    });
+  }
+
   async function quarantine(raw, error, sourceKey) {
+    const prefix = `${sourceKey || config.storageKey}_corrupt_`;
     const stamp = nowIso().replace(/[:.]/g, "-");
-    const key = `${sourceKey || config.storageKey}_corrupt_${stamp}`;
+    const key = `${prefix}${stamp}`;
+
+    try {
+      for (let index = 0; index < localStorage.length; index += 1) {
+        const existingKey = localStorage.key(index);
+        if (
+          existingKey &&
+          existingKey.startsWith(prefix) &&
+          localStorage.getItem(existingKey) === raw
+        ) {
+          return { key: existingKey, stored: true, duplicate: true };
+        }
+      }
+    } catch (error) {
+      // Fall through and try to create a new copy.
+    }
+
+    let storedLocal = false;
+    let storedIndexedDb = false;
     try {
       localStorage.setItem(key, raw);
+      storedLocal = true;
     } catch (storageError) {
       // IndexedDB below is the fallback when localStorage is full.
     }
@@ -208,66 +452,107 @@
         error: String(error || ""),
         savedAt: nowIso(),
       });
+      storedIndexedDb = true;
     } catch (dbError) {
-      console.warn("Beschädigter Speicherstand konnte nicht gesichert werden:", dbError);
+      console.warn("Beschädigter Speicherstand konnte nicht in IndexedDB gesichert werden:", dbError);
     }
-    return key;
+
+    return {
+      key,
+      stored: storedLocal || storedIndexedDb,
+      localStorage: storedLocal,
+      indexedDb: storedIndexedDb,
+    };
+  }
+
+  function isAutoSnapshotId(id) {
+    const value = String(id);
+    return value === "latest" || value.startsWith("daily-") || value.startsWith("recent-");
+  }
+
+  async function getNewestAutoSnapshot() {
+    try {
+      const snapshots = await idbGetAll("snapshots");
+      const candidates = snapshots
+        .filter((snapshot) => snapshot.raw && isAutoSnapshotId(snapshot.id))
+        .sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)));
+      for (const snapshot of candidates) {
+        try {
+          const parsed = JSON.parse(snapshot.raw);
+          if (validateJournalState(parsed).ok) return snapshot;
+        } catch (error) {
+          // Try the next snapshot.
+        }
+      }
+    } catch (error) {
+      // The caller reports the missing mirror.
+    }
+    return null;
   }
 
   async function loadRawState() {
     const errors = [];
     let recovery = null;
-    const savedMeta = readMeta();
+    const metaInfo = readMetaInfo();
+    const savedMeta = metaInfo.meta;
     if (savedMeta && Number.isFinite(Number(savedMeta.revision))) {
       status.revision = Number(savedMeta.revision);
+    }
+    if (metaInfo.error) {
+      recovery = { type: "meta", message: metaInfo.error };
+      errors.push(metaInfo.error);
     }
     status.conflict = null;
 
     const primary = safeGet(config.storageKey);
+    let primaryState = null;
     if (primary) {
       try {
-        JSON.parse(primary);
-        status.source = "local";
-        status.recovery = null;
-        status.lastLoad = nowIso();
-        updateStatusMeta();
-        emitStatus();
-        return { raw: primary, source: "local", error: null, key: config.storageKey };
+        const parsed = JSON.parse(primary);
+        const validation = validateJournalState(parsed);
+        if (!validation.ok) throw new Error(validation.error);
+        primaryState = parsed;
+        if (!savedMeta && !safeGet(metaKey())) {
+          recovery = recovery || {
+            type: "meta",
+            message:
+              "Die Revisionsdaten des Speicherstands fehlen. Die Konfliktprüfung wird beim nächsten Speichern neu aufgebaut.",
+          };
+        }
       } catch (error) {
-        const quarantineKey = await quarantine(primary, error.message, config.storageKey);
+        const quarantined = await quarantine(primary, error.message, config.storageKey);
         errors.push(`Der aktuelle Speicherstand war beschädigt (${error.message}).`);
         recovery = {
           type: "corrupt",
-          message: `Der aktuelle Speicherstand war nicht lesbar. Die Rohdaten wurden als „${quarantineKey}“ gesichert.`,
+          message: quarantined.stored
+            ? `Der aktuelle Speicherstand war nicht lesbar. Die Rohdaten wurden als „${quarantined.key}“ gesichert.`
+            : `Der aktuelle Speicherstand war nicht lesbar und konnte nicht zusätzlich gesichert werden. Bitte nicht überschreiben.`,
         };
       }
     }
 
-    for (const key of config.legacyKeys) {
-      const raw = safeGet(key);
-      if (!raw) continue;
-      try {
-        JSON.parse(raw);
-        status.source = "legacy";
-        status.recovery = recovery;
-        status.lastLoad = nowIso();
-        updateStatusMeta();
-        emitStatus();
-        return { raw, source: "legacy", error: errors.join(" ") || null, key };
-      } catch (error) {
-        const quarantineKey = await quarantine(raw, error.message, key);
-        errors.push(`Auch der alte Speicherstand war beschädigt (${quarantineKey}).`);
-      }
+    let snapshot = null;
+    try {
+      snapshot = await getNewestAutoSnapshot();
+    } catch (error) {
+      errors.push(`Die interne Sicherung konnte nicht gelesen werden (${error.message}).`);
     }
 
-    try {
-      const snapshot = await idbGet("snapshots", "latest");
-      if (snapshot && snapshot.raw) {
-        JSON.parse(snapshot.raw);
+    const snapshotRevision = snapshot ? Number(snapshot.revision) || 0 : 0;
+    if (primaryState) {
+      const localRevision = savedMeta ? Number(savedMeta.revision) : null;
+      const snapshotIsNewer =
+        Boolean(snapshot) &&
+        (localRevision == null
+          ? snapshotRevision > 0
+          : snapshotRevision > localRevision);
+
+      if (snapshotIsNewer) {
+        status.revision = Math.max(status.revision, snapshotRevision);
         status.source = "indexeddb";
         status.recovery = recovery || {
-          type: "mirror",
-          message: `Der lokale Speicher war leer. Der Stand wurde aus der internen Sicherung vom ${snapshot.savedAt || "unbekannten Zeitpunkt"} wiederhergestellt.`,
+          type: "mirror-newer",
+          message: `Der lokale Speicher war älter als die interne Sicherung. Der neuere Stand vom ${snapshot.savedAt || "unbekannten Zeitpunkt"} wurde geladen.`,
         };
         status.lastLoad = nowIso();
         updateStatusMeta();
@@ -280,8 +565,60 @@
           snapshot,
         };
       }
-    } catch (error) {
-      errors.push(`Die interne Sicherung konnte nicht gelesen werden (${error.message}).`);
+
+      status.source = "local";
+      status.recovery = recovery;
+      status.lastLoad = nowIso();
+      updateStatusMeta();
+      emitStatus();
+      return {
+        raw: primary,
+        source: "local",
+        error: errors.join(" ") || null,
+        key: config.storageKey,
+      };
+    }
+
+    if (snapshot) {
+      status.revision = Math.max(status.revision, snapshotRevision);
+      status.source = "indexeddb";
+      status.recovery = recovery || {
+        type: "mirror",
+        message: `Der lokale Speicher war leer. Der Stand wurde aus der internen Sicherung vom ${snapshot.savedAt || "unbekannten Zeitpunkt"} wiederhergestellt.`,
+      };
+      status.lastLoad = nowIso();
+      updateStatusMeta();
+      emitStatus();
+      return {
+        raw: snapshot.raw,
+        source: "indexeddb",
+        error: errors.join(" ") || null,
+        key: config.storageKey,
+        snapshot,
+      };
+    }
+
+    for (const key of config.legacyKeys) {
+      const raw = safeGet(key);
+      if (!raw) continue;
+      try {
+        const parsed = JSON.parse(raw);
+        const validation = validateJournalState(parsed);
+        if (!validation.ok) throw new Error(validation.error);
+        status.source = "legacy";
+        status.recovery = recovery;
+        status.lastLoad = nowIso();
+        updateStatusMeta();
+        emitStatus();
+        return { raw, source: "legacy", error: errors.join(" ") || null, key };
+      } catch (error) {
+        const quarantined = await quarantine(raw, error.message, key);
+        errors.push(
+          quarantined.stored
+            ? `Auch der alte Speicherstand war beschädigt (${quarantined.key}).`
+            : "Auch der alte Speicherstand war beschädigt und konnte nicht gesichert werden."
+        );
+      }
     }
 
     status.source = "none";
@@ -294,14 +631,14 @@
     return {
       raw: null,
       source: "none",
-      error: errors.length ? errors.join(" ") : null,
+      error: errors.join(" ") || null,
       key: config.storageKey,
     };
   }
 
-  function saveLocal(json) {
-    const savedAt = nowIso();
-    const remote = readMeta();
+  async function performSave(state, reason) {
+    const remoteInfo = readMetaInfo();
+    const remote = remoteInfo.meta;
     if (
       remote &&
       remote.writerId &&
@@ -319,7 +656,7 @@
         ok: false,
         savedAt: status.local.savedAt,
         error: "stale-window",
-        bytes: json.length,
+        bytes: 0,
       };
       updateStatusMeta();
       emitStatus();
@@ -330,6 +667,30 @@
         conflict,
         revision: status.revision,
       };
+    }
+
+    const nextRevision = status.revision + 1;
+    const savedAt = nowIso();
+    let json;
+    try {
+      json = JSON.stringify({
+        ...state,
+        __meta: {
+          revision: nextRevision,
+          savedAt,
+          writerId,
+          appVersion: config.appVersion,
+        },
+      });
+    } catch (error) {
+      const failed = {
+        ok: false,
+        savedAt: status.local.savedAt,
+        error: `Der Speicherstand konnte nicht serialisiert werden: ${error.message}`,
+      };
+      status.local = { ...status.local, ok: false, error: failed.error };
+      emitStatus();
+      return failed;
     }
 
     try {
@@ -346,39 +707,60 @@
       };
       status.source = "local";
       status.conflict = null;
-      status.revision += 1;
+      status.revision = nextRevision;
       try {
         localStorage.setItem(
           metaKey(),
-          JSON.stringify({
-            revision: status.revision,
-            savedAt,
-            writerId,
-          })
+          JSON.stringify({ revision: nextRevision, savedAt, writerId })
         );
       } catch (metaError) {
-        // The journal itself is verified; revision metadata is best-effort.
+        // The journal itself carries __meta; the separate key is best-effort.
       }
       updateStatusMeta();
       emitStatus();
-      return { ok: true, savedAt, error: null, revision: status.revision };
+      // The mirror and external backup receive the successful state.
+      queueMirror(json, reason, nextRevision);
+      scheduleBackup(state, reason);
+      return { ok: true, savedAt, error: null, revision: nextRevision };
     } catch (error) {
+      // Keep the live revision unchanged, but give the mirror a recovery
+      // revision so a later load can prefer the state that never reached
+      // localStorage.
+      const mirrorRevision = Math.max(nextRevision, status.revision + 1);
       status.local = {
         ok: false,
         savedAt: status.local.savedAt,
         error: error.message || String(error),
         bytes: json.length,
       };
-      status.revision += 1;
       updateStatusMeta();
       emitStatus();
+      queueMirror(json, reason, mirrorRevision);
+      scheduleBackup(state, reason);
       return {
         ok: false,
         savedAt: status.local.savedAt,
         error: status.local.error,
         revision: status.revision,
+        mirrorRevision,
       };
     }
+  }
+
+  async function save(state, reason) {
+    const run = () => performSave(state, reason);
+    if (navigator.locks && typeof navigator.locks.request === "function") {
+      try {
+        return await navigator.locks.request("wirkungsjournal-save", run);
+      } catch (error) {
+        return {
+          ok: false,
+          savedAt: status.local.savedAt,
+          error: `Speichern konnte nicht serialisiert werden: ${error.message}`,
+        };
+      }
+    }
+    return run();
   }
 
   async function pruneMirror() {
@@ -396,7 +778,13 @@
     ]);
   }
 
-  function queueMirror(json, reason) {
+  function localDayId(isoDate) {
+    const date = new Date(isoDate);
+    const pad = (value) => String(value).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  function queueMirror(json, reason, revision) {
     mirrorQueue = mirrorQueue
       .then(async () => {
         const savedAt = nowIso();
@@ -404,13 +792,15 @@
           raw: json,
           savedAt,
           reason: reason || "edit",
-          revision: status.revision,
+          revision: Number.isFinite(Number(revision))
+            ? Number(revision)
+            : status.revision,
           appVersion: config.appVersion,
         };
         await idbPut("snapshots", { ...base, id: "latest" });
         await idbPut("snapshots", {
           ...base,
-          id: `daily-${savedAt.slice(0, 10)}`,
+          id: `daily-${localDayId(savedAt)}`,
         });
         await idbPut("snapshots", { ...base, id: `recent-${savedAt}` });
         await pruneMirror();
@@ -436,32 +826,6 @@
         return false;
       });
     return mirrorQueue;
-  }
-
-  function save(state, reason) {
-    let json;
-    try {
-      json = JSON.stringify(state);
-    } catch (error) {
-      const failed = {
-        ok: false,
-        savedAt: status.local.savedAt,
-        error: `Der Speicherstand konnte nicht serialisiert werden: ${error.message}`,
-      };
-      status.local = { ...status.local, ok: false, error: failed.error };
-      emitStatus();
-      return failed;
-    }
-
-    const result = saveLocal(json);
-    // A stale window must not overwrite the newer mirror or external backup.
-    if (result.error !== "stale-window") {
-      // Even when localStorage fails, the mirror and the external backup
-      // still receive the current state.
-      queueMirror(json, reason);
-      scheduleBackup(state, reason);
-    }
-    return result;
   }
 
   async function requestPersistentStorage() {
@@ -522,25 +886,47 @@
     status.updatedAt = nowIso();
   }
 
-  async function checksum(text) {
-    if (window.crypto && window.crypto.subtle && window.TextEncoder) {
-      const digest = await window.crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(text)
-      );
-      return (
-        "sha256-" +
-        Array.from(new Uint8Array(digest))
-          .map((byte) => byte.toString(16).padStart(2, "0"))
-          .join("")
-      );
-    }
+  async function sha256(text) {
+    const digest = await window.crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(text)
+    );
+    return (
+      "sha256-" +
+      Array.from(new Uint8Array(digest))
+        .map((byte) => byte.toString(16).padStart(2, "0"))
+        .join("")
+    );
+  }
+
+  function fnv1a(text) {
     let hash = 2166136261;
     for (let index = 0; index < text.length; index += 1) {
       hash ^= text.charCodeAt(index);
       hash = Math.imul(hash, 16777619);
     }
     return "fnv1a-" + (hash >>> 0).toString(16);
+  }
+
+  async function checksum(text) {
+    if (window.crypto && window.crypto.subtle && window.TextEncoder) {
+      return sha256(text);
+    }
+    return fnv1a(text);
+  }
+
+  async function checksumMatches(text, expected) {
+    if (!expected || typeof expected !== "string") return null;
+    if (expected.startsWith("fnv1a-")) {
+      return fnv1a(text) === expected;
+    }
+    if (expected.startsWith("sha256-")) {
+      if (!window.crypto || !window.crypto.subtle || !window.TextEncoder) {
+        return null;
+      }
+      return (await sha256(text)) === expected;
+    }
+    return false;
   }
 
   function countState(state) {
@@ -564,7 +950,10 @@
   }
 
   async function buildBackupPayload(state, reason) {
-    const raw = JSON.stringify(state);
+    // Snapshot once so a live state mutation during the async checksum cannot
+    // make the checksum and the written payload disagree.
+    const snapshot = JSON.parse(JSON.stringify(state));
+    const raw = JSON.stringify(snapshot);
     const meta = {
       format: "wirkungsjournal-backup",
       formatVersion: 1,
@@ -573,10 +962,10 @@
       exportedAt: nowIso(),
       reason: reason || "manual",
       checksum: await checksum(raw),
-      counts: countState(state),
+      counts: countState(snapshot),
     };
     return {
-      raw: JSON.stringify({ ...state, __meta: meta }),
+      raw: JSON.stringify({ ...snapshot, __meta: meta }),
       meta,
     };
   }
@@ -604,6 +993,19 @@
   }
 
   async function refreshBackupStatus() {
+    try {
+      const savedStatus = await idbGet("meta", "backupStatus");
+      if (savedStatus && savedStatus.lastBackupAt) {
+        status.backup = {
+          ...status.backup,
+          lastSuccessAt: savedStatus.lastBackupAt,
+          folderName: status.backup.folderName || savedStatus.folderName || null,
+        };
+      }
+    } catch (error) {
+      // Backup status metadata is diagnostic only.
+    }
+
     if (!backupDirHandle) {
       try {
         const saved = await idbGet("handles", "backupDir");
@@ -685,12 +1087,18 @@
     try {
       const parent = await picker();
       if (!parent) throw new Error("Kein Ordner ausgewählt.");
-      const dir = await parent.getDirectoryHandle(config.backupFolderName, {
-        create: true,
-      });
+      const dir =
+        parent.name === config.backupFolderName
+          ? parent
+          : await parent.getDirectoryHandle(config.backupFolderName, {
+              create: true,
+            });
       backupDirHandle = dir;
       backupParentName = parent.name || "";
-      const folderName = `${backupParentName ? backupParentName + " / " : ""}${dir.name}`;
+      const folderName =
+        backupParentName && backupParentName !== dir.name
+          ? `${backupParentName} / ${dir.name}`
+          : dir.name;
 
       try {
         await idbPut("handles", {
@@ -756,7 +1164,7 @@
     const pad = (value) => String(value).padStart(2, "0");
     const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
     const stamp =
-      `${day}_${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}`;
+      `${day}_${pad(date.getHours())}-${pad(date.getMinutes())}-${pad(date.getSeconds())}-${String(date.getMilliseconds()).padStart(3, "0")}`;
     const safeReason = String(reason || "manual")
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "-")
@@ -784,11 +1192,22 @@
     const manual = names
       .filter((name) => /^Wirkungsjournal-manual-/.test(name))
       .sort();
+    const otherSnapshots = names
+      .filter(
+        (name) =>
+          /^Wirkungsjournal-/.test(name) &&
+          name !== "Wirkungsjournal-latest.json" &&
+          !/^Wirkungsjournal-\d{4}-\d{2}-\d{2}\.json$/.test(name) &&
+          !/^Wirkungsjournal-pre-/.test(name) &&
+          !/^Wirkungsjournal-manual-/.test(name)
+      )
+      .sort();
 
     const toDelete = [
       ...daily.slice(0, Math.max(0, daily.length - 30)),
       ...pre.slice(0, Math.max(0, pre.length - 20)),
       ...manual.slice(0, Math.max(0, manual.length - 10)),
+      ...otherSnapshots.slice(0, Math.max(0, otherSnapshots.length - 20)),
     ];
 
     for (const name of toDelete) {
@@ -800,7 +1219,52 @@
     }
   }
 
-  async function writeBackup(state, reason) {
+  async function readLatestBackupCounts(dir) {
+    try {
+      const handle = await dir.getFileHandle("Wirkungsjournal-latest.json");
+      const file = await handle.getFile();
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      return parsed && parsed.__meta && parsed.__meta.counts
+        ? parsed.__meta.counts
+        : countState(parsed);
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function writeBackup(state, reason) {
+    clearTimeout(backupTimer);
+    backupTimer = null;
+    pendingBackup = null;
+    status.backup = { ...status.backup, pending: false };
+
+    let snapshot;
+    try {
+      snapshot = JSON.parse(JSON.stringify(state));
+    } catch (error) {
+      return Promise.resolve({ ok: false, error: error.message || String(error) });
+    }
+
+    backupQueue = backupQueue
+      .then(() => performBackup(snapshot, reason))
+      .catch((error) => {
+        const message = error.message || String(error);
+        status.backup = { ...status.backup, lastError: message, pending: false };
+        emitStatus();
+        return { ok: false, error: message };
+      });
+    return backupQueue;
+  }
+
+  async function performBackup(state, reason) {
+    if (status.conflict) {
+      const message = "Dieses Fenster ist nicht mehr aktuell; Sicherung wurde nicht überschrieben.";
+      status.backup = { ...status.backup, lastError: message, pending: false };
+      emitStatus();
+      return { ok: false, error: "stale-window" };
+    }
+
     const dir = await getBackupDir(false);
     if (!dir) {
       const message = status.backup.configured
@@ -810,6 +1274,26 @@
       emitStatus();
       return { ok: false, error: message };
     }
+
+    const counts = countState(state);
+    const existingCounts = await readLatestBackupCounts(dir);
+    const allowedEmptyReasons = new Set(["pre-reset", "reset", "new-journal"]);
+    if (
+      counts.entries === 0 &&
+      counts.events === 0 &&
+      existingCounts &&
+      (Number(existingCounts.entries) > 0 || Number(existingCounts.events) > 0) &&
+      !allowedEmptyReasons.has(String(reason || ""))
+    ) {
+      const message =
+        "Der aktuelle Stand ist leer; die vorhandene Sicherung würde überschrieben. Sicherung wurde nicht geschrieben.";
+      status.backup = { ...status.backup, lastError: message, pending: false };
+      emitStatus();
+      return { ok: false, error: "empty-would-overwrite" };
+    }
+
+    status.backup = { ...status.backup, pending: true };
+    emitStatus();
 
     let payload;
     try {
@@ -895,6 +1379,47 @@
     };
   }
 
+  async function compareExternalLatest(state) {
+    const dir = await getBackupDir(false);
+    if (!dir) {
+      return { available: false, different: false, externalNewer: false };
+    }
+    try {
+      const handle = await dir.getFileHandle("Wirkungsjournal-latest.json");
+      const file = await handle.getFile();
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const meta = parsed && parsed.__meta ? parsed.__meta : null;
+      const { __meta, ...externalState } = parsed;
+      const externalChecksum = await checksum(JSON.stringify(externalState));
+      const localChecksum = await checksum(JSON.stringify(state));
+      const different = externalChecksum !== localChecksum;
+      const externalAt = meta && typeof meta.exportedAt === "string"
+        ? meta.exportedAt
+        : null;
+      const localAt = status.local.savedAt || null;
+      const externalNewer =
+        different &&
+        Boolean(externalAt) &&
+        (!localAt || String(externalAt) > String(localAt));
+      return {
+        available: true,
+        different,
+        externalNewer,
+        externalAt,
+        localAt,
+        counts: meta && meta.counts ? meta.counts : countState(externalState),
+      };
+    } catch (error) {
+      return {
+        available: false,
+        different: false,
+        externalNewer: false,
+        error: error.message || String(error),
+      };
+    }
+  }
+
   async function listBackups() {
     const dir = await getBackupDir(false);
     if (!dir) return [];
@@ -907,13 +1432,29 @@
         const text = await file.text();
         const parsed = JSON.parse(text);
         const meta = parsed && parsed.__meta ? parsed.__meta : null;
+        const rawCounts = meta && meta.counts;
+        const counts = isPlainObject(rawCounts)
+          ? {
+              entries: Number(rawCounts.entries) || 0,
+              events: Number(rawCounts.events) || 0,
+              archives: Number(rawCounts.archives) || 0,
+              absences: Number(rawCounts.absences) || 0,
+              totalHours: Number(rawCounts.totalHours) || 0,
+            }
+          : countState(parsed);
+        let checksumOk = null;
+        if (meta && meta.checksum) {
+          const { __meta, ...state } = parsed;
+          checksumOk = await checksumMatches(JSON.stringify(state), meta.checksum);
+        }
         backups.push({
           name: entry.name,
-          exportedAt: meta ? meta.exportedAt : null,
-          reason: meta ? meta.reason : "unknown",
-          counts: meta ? meta.counts : countState(parsed),
+          exportedAt: meta && typeof meta.exportedAt === "string" ? meta.exportedAt : null,
+          reason: meta && typeof meta.reason === "string" ? meta.reason : "unknown",
+          counts,
           size: text.length,
           valid: true,
+          checksumOk,
           hasChecksum: Boolean(meta && meta.checksum),
         });
       } catch (error) {
@@ -944,6 +1485,8 @@
 
     if (parsed && parsed.__meta && parsed.__meta.format === "wirkungsjournal-backup") {
       const { __meta, ...state } = parsed;
+      const validation = validateJournalState(state);
+      if (!validation.ok) throw new Error(validation.error);
       return {
         state,
         meta: __meta,
@@ -952,14 +1495,9 @@
       };
     }
 
-    if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      !Array.isArray(parsed.entries) ||
-      !parsed.settings ||
-      typeof parsed.settings !== "object"
-    ) {
-      throw new Error("Die Datei enthält keine gültige Journal-Sicherung.");
+    const validation = validateJournalState(parsed);
+    if (!validation.ok) {
+      throw new Error(validation.error || "Die Datei enthält keine gültige Journal-Sicherung.");
     }
     return { state: parsed, meta: null, checksumOk: null, wrapped: false };
   }
@@ -967,8 +1505,10 @@
   async function validateBackupText(text) {
     const result = parseBackupText(text);
     if (result.wrapped && result.meta && result.meta.checksum) {
-      const actual = await checksum(JSON.stringify(result.state));
-      result.checksumOk = result.meta.checksum === actual;
+      result.checksumOk = await checksumMatches(
+        JSON.stringify(result.state),
+        result.meta.checksum
+      );
     }
     return result;
   }
@@ -1002,20 +1542,26 @@
     try {
       const snapshots = await idbGetAll("snapshots");
       return snapshots
-        .filter(
-          (snapshot) =>
-            snapshot.id !== "latest" &&
-            !String(snapshot.id).startsWith("daily-") &&
-            !String(snapshot.id).startsWith("recent-")
-        )
-        .map((snapshot) => ({
-          id: snapshot.id,
-          savedAt: snapshot.savedAt,
-          reason: snapshot.reason || "snapshot",
-          counts: snapshot.counts || null,
-          size: (snapshot.raw || "").length,
-        }))
-        .sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)));
+        .filter((snapshot) => Boolean(snapshot.raw))
+        .map((snapshot) => {
+          const id = String(snapshot.id);
+          let reason = snapshot.reason || "";
+          if (!reason) {
+            if (id === "latest") reason = "Aktuellster Spiegel";
+            else if (id.startsWith("daily-")) reason = "Tagesstand";
+            else if (id.startsWith("recent-")) reason = "Letzte Änderung";
+            else reason = "Sicherung";
+          }
+          return {
+            id,
+            savedAt: snapshot.savedAt,
+            reason,
+            counts: snapshot.counts || null,
+            size: String(snapshot.raw).length,
+          };
+        })
+        .sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)))
+        .slice(0, 20);
     } catch (error) {
       return [];
     }
@@ -1039,7 +1585,15 @@
     };
   }
 
-  async function clearAll(state) {
+  async function clearAll(state, emptyState) {
+    if (status.conflict) {
+      return {
+        ok: false,
+        error: "stale-window",
+        message: "Dieses Fenster ist nicht mehr aktuell. Bitte zuerst neu laden.",
+      };
+    }
+
     let preserved = null;
     let preservedError = null;
     try {
@@ -1052,7 +1606,21 @@
     if (status.backup.configured) {
       backup = await writeBackup(state, "pre-reset");
     }
+    const backupSucceeded = Boolean(backup && backup.ok);
 
+    if (!preserved && !backupSucceeded) {
+      return {
+        ok: false,
+        error: "no-pre-reset-backup",
+        message:
+          "Es konnte keine Sicherung des alten Standes angelegt werden. Die Daten wurden nicht gelöscht.",
+        preserved,
+        preservedError,
+        backup,
+      };
+    }
+
+    let localCleared = true;
     try {
       localStorage.removeItem(config.storageKey);
       localStorage.removeItem(metaKey());
@@ -1063,8 +1631,29 @@
           // Best-effort legacy cleanup.
         }
       });
+
+      const corruptPrefixes = [
+        config.storageKey + "_corrupt_",
+        ...config.legacyKeys.map((key) => key + "_corrupt_"),
+      ];
+      Object.keys(localStorage).forEach((key) => {
+        if (corruptPrefixes.some((prefix) => key.startsWith(prefix))) {
+          localStorage.removeItem(key);
+        }
+      });
     } catch (error) {
-      // The mirror and external backup may still be intact.
+      localCleared = false;
+    }
+
+    if (!localCleared) {
+      return {
+        ok: false,
+        error: "local-clear-failed",
+        message: "Der lokale Speicher konnte nicht geleert werden. Die Daten wurden nicht zurückgesetzt.",
+        preserved,
+        preservedError,
+        backup,
+      };
     }
 
     try {
@@ -1075,14 +1664,58 @@
           .filter((snapshot) => !keepPrefixes.some((prefix) => String(snapshot.id).startsWith(prefix)))
           .map((snapshot) => idbDelete("snapshots", snapshot.id))
       );
+      await idbClear("corrupt");
     } catch (error) {
-      // Keep going: the external backup is the durable safety net.
+      // The external backup remains the durable safety net.
     }
 
-    status.local = { ok: true, savedAt: null, error: null, bytes: 0 };
-    status.mirror = { ok: true, savedAt: null, error: null };
-    status.source = "none";
     status.revision += 1;
+    const savedAt = nowIso();
+    const empty = isPlainObject(emptyState)
+      ? emptyState
+      : {
+          settings: {},
+          entries: [],
+          events: [],
+          absences: {},
+          dayOverrides: {},
+          archives: {},
+          supervisorNotes: "",
+        };
+    let emptySaved = false;
+    try {
+      const raw = JSON.stringify({
+        ...empty,
+        __meta: {
+          revision: status.revision,
+          savedAt,
+          writerId,
+          reason: "reset",
+        },
+      });
+      localStorage.setItem(config.storageKey, raw);
+      localStorage.setItem(
+        metaKey(),
+        JSON.stringify({
+          revision: status.revision,
+          savedAt,
+          writerId,
+          reason: "reset",
+        })
+      );
+      emptySaved = true;
+      status.local = { ok: true, savedAt, error: null, bytes: raw.length };
+      status.source = "local";
+    } catch (error) {
+      status.local = {
+        ok: false,
+        savedAt: status.local.savedAt,
+        error: error.message || String(error),
+        bytes: 0,
+      };
+    }
+    status.mirror = { ok: true, savedAt: null, error: null };
+    status.conflict = null;
     status.recovery = null;
     updateStatusMeta();
     emitStatus();
@@ -1091,12 +1724,17 @@
       preserved,
       preservedError,
       backup,
+      emptySaved,
+      revision: status.revision,
     };
   }
 
   function scheduleBackup(state, reason) {
     if (!status.backup.configured) {
       return Promise.resolve({ ok: false, skipped: true });
+    }
+    if (status.conflict) {
+      return Promise.resolve({ ok: false, skipped: true, error: "stale-window" });
     }
 
     let snapshot;
@@ -1108,6 +1746,9 @@
 
     const reasonText = String(reason || "edit");
     if (IMMEDIATE_BACKUP_REASONS.has(reasonText) || reasonText.startsWith("pre-")) {
+      clearTimeout(backupTimer);
+      backupTimer = null;
+      pendingBackup = null;
       return writeBackup(snapshot, reasonText);
     }
 
@@ -1142,6 +1783,7 @@
     refreshBackupStatus,
     writeBackup,
     listBackups,
+    compareExternalLatest,
     restoreBackup,
     buildBackupFile,
     parseBackupText,
@@ -1150,6 +1792,7 @@
     listLocalSnapshots,
     restoreLocalSnapshot,
     clearAll,
+    noteExternalChange,
     _config: config,
     _status: status,
   };

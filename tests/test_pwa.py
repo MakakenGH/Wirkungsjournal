@@ -121,6 +121,18 @@ def test_print_uses_window_print(page):
     assert "Wichtige Notiz für den Ausdruck" in page.locator("#supervisorNotesPrint").inner_text()
 
 
+def test_print_media_hides_app_banners(page):
+    page.emulate_media(media="print")
+    for selector in (
+        "#backupWarningBanner",
+        "#storageRecoveryPanel",
+        "#storageConflictBanner",
+        "#pwaUpdateBanner",
+    ):
+        display = page.locator(selector).evaluate("el => getComputedStyle(el).display")
+        assert display == "none", selector
+
+
 def test_offline_badge_reacts_to_network(page, context):
     page.evaluate("window.dispatchEvent(new Event('offline'))")
     assert page.locator("#offlineBadge").is_visible()

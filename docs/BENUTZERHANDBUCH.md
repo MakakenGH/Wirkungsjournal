@@ -17,6 +17,16 @@ Starte die App ab jetzt immer über das Startmenü oder die Taskleiste – nicht
 
 ## 3. Erste Einrichtung
 
+### 3.0 Startauswahl
+
+Beim ersten Start – oder wenn die Browserdaten gelöscht wurden – zeigt die App zuerst eine Startauswahl:
+
+- **Sicherung wiederherstellen** für einen vorhandenen Sicherungsordner,
+- **JSON-Backup importieren** für eine exportierte Datei,
+- **Neues Journal starten** für einen leeren Anfang.
+
+Die App schreibt in dieser Situation nicht automatisch einen leeren Stand über vorhandene Sicherungen. Erst nach deiner Auswahl wird ein neuer Stand gespeichert.
+
 ### 3.1 Sicherungsordner wählen
 
 Beim ersten Start erscheint oben ein Hinweis **„Noch keine externe Sicherung“**.
@@ -24,7 +34,7 @@ Beim ersten Start erscheint oben ein Hinweis **„Noch keine externe Sicherung�
 1. Öffne **Tab 4 → Module anpassen**.
 2. Klicke unter **Datensicherung & Reset** auf **Sicherungsordner wählen**.
 3. Wähle einen Ordner, zum Beispiel **Dokumente**. Die App legt darin den Unterordner **Wirkungsjournal-Backups** an.
-4. Erlaube den Zugriff. Die App schreibt sofort eine erste Sicherung.
+4. Erlaube den Zugriff. Klicke danach auf **Jetzt sichern**, damit die erste Sicherung angelegt wird. Alternativ wird sie beim nächsten gespeicherten Eintrag automatisch geschrieben.
 
 Empfohlen ist ein Ordner, der regelmäßig gesichert wird – zum Beispiel Dokumente oder ein freigegebenes OneDrive-Verzeichnis. Die Sicherungsdateien enthalten persönliche Notizen. Lege sie nicht in einen öffentlich zugänglichen Ordner.
 
@@ -52,7 +62,7 @@ Die App legt vor dem Import automatisch eine Sicherung des bisherigen Standes an
 
 **Wichtig: Keine neuen Einträge anlegen, solange der alte Stand nicht geprüft ist.**
 
-1. Prüfe, ob oben der Hinweis **„Speicherstand prüfen“** erscheint.
+1. Prüfe, ob die **Startauswahl** oder der Hinweis **„Speicherstand prüfen“** erscheint.
 2. Klicke auf **Sicherung wiederherstellen**.
 3. Wähle die neueste Sicherung aus dem Sicherungsordner.
 4. Falls der Ordner nicht verbunden ist, klicke auf **Sicherungsordner verbinden** und wähle denselben Ordner erneut.
